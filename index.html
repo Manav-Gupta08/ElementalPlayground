@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0708" />
+    <meta name="description" content="A pool of living lava you can shake, poke and throw things into." />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <title>Elemental Playground</title>
+  </head>
+  <body>
+    <canvas id="stage" role="img" aria-label="A pool of glowing lava in a basalt cave, with stone letters floating in it"></canvas>
+    <div class="hud">
+      <header>
+        <h1>Elemental Playground</h1>
+        <nav id="worlds" aria-label="Element" hidden></nav>
+      </header>
+      <div class="reading">
+        <p id="value"></p>
+        <p id="label"></p>
+        <div class="meter" aria-hidden="true"><div id="meter"></div></div>
+      </div>
+      <div class="foot">
+        <p id="hint"></p>
+        <div class="actions">
+          <button id="motion" type="button" hidden>Use phone motion</button>
+          <button id="shake" type="button">Shake</button>
+        </div>
+      </div>
+    </div>
+    <p id="stats" hidden></p>
+    <p class="fallback">This page needs WebGL 2. Try a current version of Chrome, Firefox or Safari.</p>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
