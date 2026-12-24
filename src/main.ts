@@ -11,6 +11,8 @@ import { worlds } from './worlds';
 
 const STEP = 1 / 120;
 const MAX_STEPS = 6;
+/** Matches the canvas fade in style.css. */
+const FADE = 280;
 
 const canvas = document.querySelector<HTMLCanvasElement>('#stage')!;
 const gl = createGL(canvas);
@@ -27,6 +29,7 @@ async function start(gl: WebGL2RenderingContext): Promise<void> {
   const input = new MotionInput();
   const quality = new Quality();
   let world: World | null = null;
+  let current: WorldDef | null = null;
   let viewWidth = VIEW_HEIGHT;
   let unitsPerPixel = 0.01;
 
@@ -52,11 +55,20 @@ async function start(gl: WebGL2RenderingContext): Promise<void> {
   }
 
   async function open(def: WorldDef): Promise<void> {
+    if (def === current) return;
+    current = def;
+    hud.show(def);
+    document.body.classList.remove('ready');
+    // Fade out first, so building the next world never shows as a stutter.
+    if (world) await new Promise((done) => setTimeout(done, FADE));
+    if (current !== def) return;
     const next = await def.create(gl);
+    if (current !== def) return next.dispose();
     world?.dispose();
     world = next;
     world.resize(viewWidth);
-    hud.show(def);
+    history.replaceState(null, '', `#${def.id}`);
+    document.body.classList.add('ready');
   }
 
   /* ---- pointer: grab an object, or grab the world itself ---- */
@@ -153,5 +165,4 @@ async function start(gl: WebGL2RenderingContext): Promise<void> {
     }
   }
   requestAnimationFrame(frame);
-  document.body.classList.add('ready');
 }

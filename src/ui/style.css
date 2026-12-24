@@ -1,10 +1,11 @@
 :root {
   --accent: #ff7a33;
-  --ink: #f6e9e2;
-  --dim: #c9b3a8;
+  --ink: color-mix(in oklab, var(--accent) 10%, white);
+  --dim: color-mix(in oklab, var(--accent) 22%, #d2cecd);
+  --panel: color-mix(in oklab, var(--accent) 9%, rgb(10 9 11 / 0.8));
   color-scheme: dark;
   font-family: 'Familjen Grotesk Variable', system-ui, sans-serif;
-  background: #0b0708;
+  background: #09080a;
   color: var(--ink);
 }
 
@@ -20,7 +21,7 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
   touch-action: none;
   cursor: grab;
   opacity: 0;
-  transition: opacity 0.9s ease;
+  transition: opacity 0.28s ease;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -38,7 +39,7 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 }
 .hud button { pointer-events: auto; }
 
-h1, .reading { text-shadow: 0 1px 12px rgb(0 0 0 / 0.8), 0 0 2px rgb(0 0 0 / 0.5); }
+h1, .reading { text-shadow: 0 0 3px rgb(0 0 0 / 0.75), 0 1px 14px rgb(0 0 0 / 0.8); }
 h1 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; }
 
 #worlds { display: flex; gap: 4px; margin-top: 10px; }
@@ -51,8 +52,8 @@ h1 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; }
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
-#label { color: var(--dim); font-size: 0.9375rem; margin-top: 4px; }
-.meter { height: 3px; margin-top: 10px; background: rgb(255 255 255 / 0.14); border-radius: 2px; overflow: hidden; }
+#label { font-weight: 500; font-size: 0.9375rem; margin-top: 4px; }
+.meter { height: 3px; margin-top: 10px; background: rgb(0 0 0 / 0.4); border-radius: 2px; overflow: hidden; }
 #meter { height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: right; transition: transform 0.2s linear; }
 
 .foot {
@@ -63,7 +64,7 @@ h1 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; }
   align-items: flex-end;
   gap: 20px;
 }
-#hint { max-width: 34ch; line-height: 1.4; text-shadow: 0 1px 10px rgb(0 0 0 / 0.75); transition: opacity 0.6s; }
+#hint { max-width: 34ch; line-height: 1.4; text-shadow: 0 0 3px rgb(0 0 0 / 0.6), 0 1px 12px rgb(0 0 0 / 0.75); transition: opacity 0.6s; }
 #hint.gone { opacity: 0; }
 .actions { display: flex; gap: 8px; }
 
@@ -71,7 +72,7 @@ button {
   font: inherit;
   font-weight: 600;
   color: var(--ink);
-  background: rgb(18 9 8 / 0.78);
+  background: var(--panel);
   border: 1px solid rgb(255 255 255 / 0.2);
   border-radius: 10px;
   min-height: 44px;
@@ -80,13 +81,14 @@ button {
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
-button:hover { background: rgb(44 18 12 / 0.9); border-color: var(--accent); }
+button:hover { background: color-mix(in oklab, var(--accent) 22%, rgb(10 9 11 / 0.9)); border-color: var(--accent); }
 button:active { transform: translateY(1px); }
 button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-button[aria-pressed='true'] { border-color: var(--accent); }
+#worlds button { min-height: 40px; padding: 0 14px; }
+button[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #120c0a; }
 button[hidden] { display: none; }
 
-#stats { position: fixed; top: 60px; left: 26px; font-size: 0.8125rem; color: var(--dim); }
+#stats { position: fixed; top: 112px; left: 26px; font-size: 0.8125rem; color: var(--dim); }
 
 .fallback { display: none; }
 .unsupported .hud, .unsupported #stage { display: none; }

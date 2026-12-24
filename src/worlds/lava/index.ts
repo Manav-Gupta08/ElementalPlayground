@@ -367,6 +367,7 @@ export const lava: WorldDef = {
   name: 'Lava',
   accent: '#ff7a33',
   tapHint: 'Tap to pop a bubble',
+  description: 'A pool of glowing lava in a basalt cave, with stone letters floating in it',
   async create(gl) {
     await document.fonts.load(`100px ${FONT}`, WORD);
     return new LavaWorld(gl, buildAtlas(gl, wordShapes(WORD), FONT));

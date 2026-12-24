@@ -49,6 +49,8 @@ export function createHud(o: Options) {
   return {
     show(def: WorldDef): void {
       document.documentElement.style.setProperty('--accent', def.accent);
+      document.getElementById('stage')!.setAttribute('aria-label', def.description);
+      hint.classList.remove('gone');
       document.title = `${def.name} · Elemental Playground`;
       hint.textContent = touch
         ? `Shake your phone, or drag anywhere. ${def.tapHint}.`

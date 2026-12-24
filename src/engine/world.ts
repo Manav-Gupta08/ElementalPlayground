@@ -60,8 +60,10 @@ export interface World {
 export interface WorldDef {
   id: string;
   name: string;
-  /** Page background and UI accent. */
+  /** Tints the text, buttons and meter. */
   accent: string;
   tapHint: string;
+  /** What the scene shows, for screen readers. */
+  description: string;
   create(gl: GL): Promise<World>;
 }
