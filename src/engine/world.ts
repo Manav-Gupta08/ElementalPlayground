@@ -1,0 +1,67 @@
+import type { GL, Target } from './gl';
+
+/** World space is always 10 units tall, y up, origin at the bottom-left. */
+export const VIEW_HEIGHT = 10;
+
+export interface Motion {
+  /** Apparent acceleration felt inside the world, units/s². */
+  ax: number;
+  ay: number;
+  /** 0..1, how hard the world is being shaken right now. */
+  energy: number;
+}
+
+export interface Frame {
+  gl: GL;
+  target: Target;
+  width: number;
+  height: number;
+  time: number;
+  /** Offset of the world on screen while it's being shaken, in units. */
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface PostSettings {
+  bloom: number;
+  /** Strength of the heat shimmer above the surface. 0 turns it off. */
+  haze: number;
+  exposure: number;
+}
+
+export interface Status {
+  value: string;
+  label: string;
+  /** 0..1, drives the small meter. */
+  level: number;
+}
+
+/**
+ * Everything the app needs from an element. Implement this and add the
+ * factory to `src/worlds/index.ts` to add a new world.
+ */
+export interface World {
+  readonly post: PostSettings;
+  resize(width: number): void;
+  /** Fixed 120 Hz step. */
+  step(dt: number, motion: Motion): void;
+  render(frame: Frame): void;
+  /** Return true to take the pointer (an object was grabbed). */
+  grab(x: number, y: number): boolean;
+  drag(x: number, y: number): void;
+  release(): void;
+  tap(x: number, y: number): void;
+  status(): Status;
+  /** Surface height texture, used by the heat shimmer. */
+  readonly surface: { tex: WebGLTexture; rest: number };
+  dispose(): void;
+}
+
+export interface WorldDef {
+  id: string;
+  name: string;
+  /** Page background and UI accent. */
+  accent: string;
+  tapHint: string;
+  create(gl: GL): Promise<World>;
+}
