@@ -1,6 +1,9 @@
 # Elemental Playground
 
-Small physical worlds you can shake, poke and throw things into. The first one is **Lava**.
+Small physical worlds you can shake, poke and throw things into. There are two so far:
+
+- **Lava:** heats up and cracks when you shake it, crusts over when you don't, and erupts if you keep going.
+- **Ice:** a cold sea that freezes when left alone. Shake it to crack the sheet, then shatter it. Keep going and a blizzard flash-freezes everything.
 
 ```sh
 npm install
@@ -16,12 +19,13 @@ Needs Node 18 or newer and a browser with WebGL 2.
 | --- | --- |
 | Drag empty space back and forth | Shakes the whole world |
 | Drag a letter or rock | Picks it up; let go to throw it |
-| Click or tap | Pops a bubble |
+| Click or tap | Pops a lava bubble, or breaks a hole in the ice |
+| Lava and Ice buttons | Switch worlds; `#lava` and `#ice` in the address open one directly |
 | Space, or the Shake button | Shakes it for you |
 | Shake the browser window | Works where the browser reports its position (not on most Wayland desktops) |
 | Shake or tilt a phone | Needs HTTPS; iPhones ask for permission first |
 
-Keep shaking and the bar at the top right fills up. When it's full, the lava erupts. Leave it alone and it cools and crusts over.
+Keep shaking and the bar at the top right fills up. When it's full, the lava erupts or the blizzard arrives.
 
 Add `?stats` to the address to see the frame rate and render resolution.
 
@@ -32,17 +36,20 @@ Vite, TypeScript and plain WebGL 2, with no runtime libraries apart from two fon
 - `src/engine/`: shared by every world
   - `surface.ts`: the liquid surface (volume is conserved, so it sloshes properly)
   - `bodies.ts`: floating objects, collisions and buoyancy
+  - `floaters.ts`: the floating word and loose rocks
+  - `splashes.ts`: drops that merge into each other and the pool
+  - `noise.ts`: one baked texture that all the surface detail comes from
   - `shapes.ts`: turns letters and polygons into something that can be drawn and collided with
   - `motion.ts`: combines every way of shaking into one force
   - `post.ts`: glow, heat shimmer and colour
   - `quality.ts`: lowers the resolution if frames run late, and raises it again when there's room
-- `src/worlds/lava/`: the lava simulation and its shaders
+- `src/worlds/lava/`, `src/worlds/ice/`: each world's simulation and shaders
 - `src/ui/`: the text and buttons on top
 
 ## Adding an element
 
 1. Create `src/worlds/<name>/index.ts` with a class that implements `World` (see `src/engine/world.ts`).
-2. Export a `WorldDef` with its id, name, accent colour and `create` function.
+2. Export a `WorldDef` with its id, name, accent colour, description and `create` function.
 3. Add it to the list in `src/worlds/index.ts`.
 
-A switcher appears on the page as soon as there are two worlds. Water and ice can reuse the liquid surface and floating bodies as they are.
+It then appears in the switcher. Any liquid world can reuse the surface, splashes and floating letters as they are; `ice` is a good one to copy from.
