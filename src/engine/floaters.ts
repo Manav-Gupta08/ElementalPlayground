@@ -1,0 +1,106 @@
+import { type Body, BodySim, createBody, scaleBody } from './bodies';
+import { type GL, QUAD_CORNER, QuadBatch } from './gl';
+import type { Atlas, ShapeSource } from './shapes';
+import type { LiquidSurface } from './surface';
+
+/** Loose lumps that float around the letters. */
+export const ROCKS: ShapeSource[] = [
+  { polygon: [[-0.36, -0.05], [-0.22, 0.24], [0.06, 0.33], [0.31, 0.17], [0.36, -0.12], [0.12, -0.31], [-0.2, -0.27]] },
+  { polygon: [[-0.33, 0.12], [-0.08, 0.34], [0.24, 0.26], [0.35, -0.02], [0.2, -0.3], [-0.14, -0.33], [-0.35, -0.15]] },
+  { polygon: [[-0.38, -0.16], [-0.3, 0.13], [0.02, 0.24], [0.33, 0.2], [0.38, -0.08], [0.08, -0.25]] },
+];
+
+const ROCK_SIZE = [0.42, 0.3, 0.36, 0.24, 0.33];
+const ROCK_AT = [0.07, 0.94, 0.15, 0.86, 0.5];
+
+/** Shapes to pass to `buildAtlas` for a world that floats this word. */
+export const wordShapes = (word: string): ShapeSource[] => [...[...word].map((letter) => ({ letter })), ...ROCKS];
+
+/** Places one shape. Pair it with a world-specific fragment shader. */
+export const BODY_VS = `#version 300 es
+layout(location = 0) in vec4 a; layout(location = 1) in vec4 b;
+uniform vec2 view, offset; uniform float cells;
+out vec2 q; out vec2 cellPos; out vec2 world;
+flat out vec4 info; flat out vec2 rot;
+${QUAD_CORNER}
+void main() {
+  vec2 c = quadCorner() * .5;
+  q = c;
+  cellPos = vec2((b.y + .5 + c.x) / cells, c.y + .5);
+  rot = a.zw; info = b;
+  vec2 r = vec2(c.x * a.z - c.y * a.w, c.x * a.w + c.y * a.z) * b.x;
+  world = a.xy + r;
+  gl_Position = vec4((world + offset) / view * 2. - 1., 0, 1);
+}`;
+
+/** A word and a few rocks, floating. Sized to fit whatever the screen allows. */
+export class Floaters {
+  readonly sim: BodySim;
+  readonly bodies: Body[];
+  private batch: QuadBatch;
+
+  constructor(
+    gl: GL, private liquid: LiquidSurface, private atlas: Atlas, private letters: number,
+    private density: { letters: number; rocks: number },
+  ) {
+    this.sim = new BodySim(liquid);
+    this.bodies = this.sim.bodies;
+    this.batch = new QuadBatch(gl, 32, 2);
+  }
+
+  resize(width: number): void {
+    const word = this.atlas.shapes.slice(0, this.letters);
+    const span = word.reduce((sum, s) => sum + s.hw * 2, 0);
+    const size = Math.min(3.7, (width * 0.8) / span);
+    if (this.bodies.length === 0) this.populate(width, size, span);
+    else {
+      this.bodies.forEach((b, i) =>
+        scaleBody(b, i < this.letters ? size : size * ROCK_SIZE[i - this.letters]));
+    }
+    this.sim.resize(width);
+  }
+
+  private populate(width: number, size: number, span: number): void {
+    const { shapes } = this.atlas;
+    const { rest } = this.liquid;
+    const gap = size * 0.07;
+    let x = (width - span * size - gap * (this.letters - 1)) / 2;
+    for (let i = 0; i < this.letters; i++) {
+      const s = shapes[i];
+      const b = createBody(s, x + (s.hw + s.cx) * size, rest + size * 0.16, size, this.density.letters, 170);
+      b.angle = (Math.random() - 0.5) * 0.24;
+      x += s.hw * 2 * size + gap;
+      this.bodies.push(b);
+    }
+    ROCK_SIZE.forEach((k, i) => {
+      const s = shapes[this.letters + (i % ROCKS.length)];
+      const density = this.density.rocks + Math.random() * 0.17;
+      this.bodies.push(createBody(s, width * ROCK_AT[i], rest + 0.3, size * k, density, 0));
+    });
+  }
+
+  draw(): void {
+    const out = this.batch.data;
+    this.bodies.forEach((b, i) => {
+      const o = i * 8;
+      const co = Math.cos(b.angle);
+      const si = Math.sin(b.angle);
+      const cx = b.shape.cx * b.scale;
+      const cy = b.shape.cy * b.scale;
+      out[o] = b.x - cx * co + cy * si;
+      out[o + 1] = b.y - cx * si - cy * co;
+      out[o + 2] = co;
+      out[o + 3] = si;
+      out[o + 4] = b.scale;
+      out[o + 5] = b.shape.slot;
+      out[o + 6] = b.heat;
+      out[o + 7] = b.seed;
+    });
+    this.batch.count = this.bodies.length;
+    this.batch.draw();
+  }
+
+  dispose(): void {
+    this.batch.dispose();
+  }
+}

@@ -1,73 +1,5 @@
 import { QUAD_CORNER } from '../../engine/gl';
 
-/** Baked once into a tiling texture so the per-pixel work stays tiny.
- *  r, g: two smooth noises. b: distance to the nearest plate edge. a: plate id. */
-export const NOISE_FS = `#version 300 es
-precision highp float;
-in vec2 uv; out vec4 o;
-vec2 hash(vec2 p, float per) {
-  p = mod(p, per);
-  vec3 q = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
-  q += dot(q, q.yzx + 33.33);
-  return fract((q.xx + q.yz) * q.zy);
-}
-float value(vec2 p, float per, float seed) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * f * (f * (f * 6. - 15.) + 10.);
-  vec2 e = vec2(1, 0);
-  float a = hash(i + seed, per).x, b = hash(i + e + seed, per).x;
-  float c = hash(i + e.yx + seed, per).x, d = hash(i + e.xx + seed, per).x;
-  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-float fbm(vec2 p, float per, float seed) {
-  float s = 0., a = .5;
-  for (int i = 0; i < 6; i++) { s += a * value(p, per, seed); p *= 2.; per *= 2.; a *= .5; }
-  return s;
-}
-void main() {
-  const float C = 8.;
-  vec2 p = uv * C, n = floor(p), f = fract(p);
-  vec2 mg, mr; float md = 8.;
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    vec2 g = vec2(i, j), r = g + hash(n + g, C) - f;
-    float d = dot(r, r);
-    if (d < md) { md = d; mr = r; mg = g; }
-  }
-  float edge = 8.;
-  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
-    vec2 g = mg + vec2(i, j), r = g + hash(n + g, C) - f;
-    if (dot(mr - r, mr - r) > 1e-5) edge = min(edge, dot(.5 * (mr + r), normalize(r - mr)));
-  }
-  o = vec4(fbm(uv * 6., 6., 0.), fbm(uv * 7., 7., 3.), edge, hash(n + mg, C).y);
-}`;
-
-/** Splashes are soft blobs added into a small texture. Where they overlap
- *  each other or the pool, they pull together like real liquid. */
-export const GOO_VS = `#version 300 es
-layout(location = 0) in vec4 a; layout(location = 1) in vec4 b;
-uniform vec2 view, offset;
-out vec2 q; out float heat;
-${QUAD_CORNER}
-void main() {
-  q = quadCorner();
-  heat = b.y;
-  float speed = length(a.zw);
-  vec2 dir = speed > .01 ? a.zw / speed : vec2(1, 0);
-  float stretch = 1. + min(speed * .045, .8);
-  vec2 k = q * vec2(stretch, 1. / sqrt(stretch)) * b.x * 2.4;
-  vec2 p = a.xy + offset + dir * k.x + vec2(-dir.y, dir.x) * k.y;
-  gl_Position = vec4(p / view * 2. - 1., 0, 1);
-}`;
-
-export const GOO_FS = `#version 300 es
-precision mediump float;
-in vec2 q; in float heat; out vec4 o;
-void main() {
-  float u = max(0., 1. - dot(q, q));
-  float f = 1.6 * u * u;
-  o = vec4(f, f * heat, 0, 0);
-}`;
-
 /** Colour of glowing rock from cold (0) to white-hot (1+), in linear HDR. */
 const RAMP = `
 vec3 ramp(float t) {
@@ -180,7 +112,7 @@ void main() {
     vec2 cu = q * vec2(.082, .19) + (n1 - .5) * .05;
     vec4 v = texture(noise, cu);
     float width = mix(.50, .018, smoothstep(.0, .72, crust)) + (n3 - .5) * .07;
-    float thick = (.08 + crust * (.75 + v.a * 1.05)) + (n2 - .5) * .4;
+    float thick = (.08 + crust * (.75 + n1.g * 1.05)) + (n2 - .5) * .4;
     float plate = smoothstep(width, width + .035, v.b) * smoothstep(thick, thick - .12, dd) * smoothstep(-.05, .03, depth);
     plate *= smoothstep(.02, .2, crust);
     // Drowned slabs sinking through the melt.
@@ -201,22 +133,6 @@ void main() {
     if (inside < 1.) c = mix(cavern(p, raw), c, inside);
   }
   o = vec4(c, 1);
-}`;
-
-export const BODY_VS = `#version 300 es
-layout(location = 0) in vec4 a; layout(location = 1) in vec4 b;
-uniform vec2 view, offset; uniform float cells;
-out vec2 q; out vec2 cellPos; out vec2 world;
-flat out vec4 info; flat out vec2 rot;
-${QUAD_CORNER}
-void main() {
-  vec2 c = quadCorner() * .5;
-  q = c;
-  cellPos = vec2((b.y + .5 + c.x) / cells, c.y + .5);
-  rot = a.zw; info = b;
-  vec2 r = vec2(c.x * a.z - c.y * a.w, c.x * a.w + c.y * a.z) * b.x;
-  world = a.xy + r;
-  gl_Position = vec4((world + offset) / view * 2. - 1., 0, 1);
 }`;
 
 export const BODY_FS = `#version 300 es
@@ -244,7 +160,8 @@ void main() {
   float d = sd(vec2(0)) + (rough - .5) * .022;
   // Thickness: the same outline swept away from the viewer.
   vec2 back = unturn(vec2(.020, .058));
-  float deep = max(d, max(sd(back * .34), max(sd(back * .67), sd(back))) - .004);
+  float deep = d;
+  for (int i = 1; i <= 7; i++) deep = max(deep, sd(back * float(i) / 7.) - .004);
   float cover = smoothstep(-px, px * .5, deep);
   if (cover <= .003) discard;
   float front = smoothstep(-px, px * .5, d);

@@ -1,29 +1,20 @@
-import { type Body, BodySim, createBody, scaleBody } from '../../engine/bodies';
+import { BODY_VS, Floaters, wordShapes } from '../../engine/floaters';
 import {
   type GL, type Program, type Target, FULLSCREEN_VS, QuadBatch, bindTarget, bindTexture, createProgram,
-  createTarget, deleteTarget,
+  deleteTarget,
 } from '../../engine/gl';
+import { bakeNoise } from '../../engine/noise';
 import { P, P_STRIDE, Particles } from '../../engine/particles';
-import { type Atlas, type ShapeSource, buildAtlas } from '../../engine/shapes';
+import { type Atlas, buildAtlas } from '../../engine/shapes';
+import { Splashes } from '../../engine/splashes';
 import { LiquidSurface } from '../../engine/surface';
 import type { Frame, Motion, Status, World, WorldDef } from '../../engine/world';
-import {
-  BODY_FS, BODY_VS, EMBER_FS, EMBER_VS, GOO_FS, GOO_VS, NOISE_FS, SCENE_FS,
-} from './shaders';
+import { BODY_FS, EMBER_FS, EMBER_VS, SCENE_FS } from './shaders';
 
 const FONT = '"Dela Gothic One"';
 const WORD = 'LAVA';
 const REST = 4.1;
 const GRAVITY = 24;
-/** Splash texture is this much smaller than the screen. */
-const GOO_SCALE = 1 / 3;
-
-const ROCKS: ShapeSource[] = [
-  { polygon: [[-0.36, -0.05], [-0.22, 0.24], [0.06, 0.33], [0.31, 0.17], [0.36, -0.12], [0.12, -0.31], [-0.2, -0.27]] },
-  { polygon: [[-0.33, 0.12], [-0.08, 0.34], [0.24, 0.26], [0.35, -0.02], [0.2, -0.3], [-0.14, -0.33], [-0.35, -0.15]] },
-  { polygon: [[-0.38, -0.16], [-0.3, 0.13], [0.02, 0.24], [0.33, 0.2], [0.38, -0.08], [0.08, -0.25]] },
-];
-
 interface Bubble { x: number; age: number; span: number; size: number }
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
@@ -32,8 +23,8 @@ class LavaWorld implements World {
   readonly post = { bloom: 0.16, haze: 1, exposure: 1.05 };
   readonly surface: { tex: WebGLTexture; rest: number };
   private liquid: LiquidSurface;
-  private sim: BodySim;
-  private drops = new Particles(420);
+  private floaters: Floaters;
+  private splashes: Splashes;
   private embers = new Particles(520);
   private bubbles: Bubble[] = [];
   private grip = new Float32Array(0);
@@ -50,77 +41,30 @@ class LavaWorld implements World {
 
   private scene: Program;
   private body: Program;
-  private goo: Program;
   private ember: Program;
   private noise: Target;
-  private gooTarget: Target | null = null;
   private vao: WebGLVertexArrayObject;
-  private bodyBatch: QuadBatch;
-  private dropBatch: QuadBatch;
   private emberBatch: QuadBatch;
 
   constructor(private gl: GL, private atlas: Atlas) {
     this.liquid = new LiquidSurface(gl, REST, GRAVITY);
     this.surface = { tex: this.liquid.tex, rest: REST };
-    this.sim = new BodySim(this.liquid);
+    this.floaters = new Floaters(gl, this.liquid, atlas, WORD.length, { letters: 0.4, rocks: 0.55 });
+    this.splashes = new Splashes(gl);
     this.scene = createProgram(gl, FULLSCREEN_VS, SCENE_FS);
     this.body = createProgram(gl, BODY_VS, BODY_FS);
-    this.goo = createProgram(gl, GOO_VS, GOO_FS);
     this.ember = createProgram(gl, EMBER_VS, EMBER_FS);
     this.vao = gl.createVertexArray()!;
-    this.bodyBatch = new QuadBatch(gl, 32, 2);
-    this.dropBatch = new QuadBatch(gl, this.drops.capacity, 2);
     this.emberBatch = new QuadBatch(gl, this.embers.capacity, 2);
-    this.noise = this.bakeNoise();
-  }
-
-  private bakeNoise(): Target {
-    const gl = this.gl;
-    const target = createTarget(gl, 512, 512, gl.REPEAT);
-    const bake = createProgram(gl, FULLSCREEN_VS, NOISE_FS);
-    gl.disable(gl.BLEND);
-    bindTarget(gl, target);
-    gl.useProgram(bake.handle);
-    gl.bindVertexArray(this.vao);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.deleteProgram(bake.handle);
-    return target;
+    this.noise = bakeNoise(gl);
   }
 
   resize(width: number): void {
     if (Math.abs(width - this.width) < 0.01) return;
-    const first = this.width === 0;
     this.width = width;
     this.liquid.resize(width, this.heat, this.crust);
     this.grip = new Float32Array(this.liquid.n);
-    const size = Math.min(3.7, width * 0.255);
-    if (first) this.populate(size);
-    else this.sim.bodies.forEach((b, i) => scaleBody(b, i < WORD.length ? size : this.rockSize(i, size)));
-    this.sim.resize(width);
-  }
-
-  private rockSize(i: number, letter: number): number {
-    return letter * [0.42, 0.3, 0.36, 0.24, 0.33][(i - WORD.length) % 5];
-  }
-
-  private populate(size: number): void {
-    const { shapes } = this.atlas;
-    const widths = [...WORD].map((_, i) => shapes[i].hw * 2 * size);
-    const gap = size * 0.07;
-    let x = (this.width - widths.reduce((a, b) => a + b, gap * (WORD.length - 1))) / 2;
-    [...WORD].forEach((_, i) => {
-      const b = createBody(shapes[i], x + widths[i] / 2 + shapes[i].cx * size, REST + size * 0.16, size, 0.4, 170);
-      b.angle = rand(-0.12, 0.12);
-      x += widths[i] + gap;
-      this.sim.bodies.push(b);
-    });
-    for (let i = 0; i < 5; i++) {
-      const at = WORD.length + i;
-      const px = this.width * [0.07, 0.94, 0.15, 0.86, 0.5][i];
-      this.sim.bodies.push(
-        createBody(shapes[WORD.length + (i % ROCKS.length)], px, REST + 0.3, this.rockSize(at, size), rand(0.55, 0.72), 0),
-      );
-    }
+    this.floaters.resize(width);
   }
 
   step(dt: number, motion: Motion): void {
@@ -141,11 +85,14 @@ class LavaWorld implements World {
       grip[i] = liquid.b[i] * 7;
     }
     this.boil(dt);
-    this.sim.step(dt, motion.ax * 0.55, motion.ay * 0.7, 3.2, grip);
+    this.floaters.sim.step(dt, motion.ax * 0.55, motion.ay * 0.7, 3.2, grip);
     liquid.step(dt, motion.ax * 0.5, motion.ay * 0.6, 0.6 + this.crust * 1.5, 0.45 + this.crust * 0.2);
     this.warm(dt, motion.energy);
     this.splash(dt, motion.energy);
-    this.moveDrops(dt, motion.ax);
+    this.splashes.step(dt, motion.ax, 0.22, liquid, (col, r) => {
+      liquid.a[col] = Math.min(1.1, liquid.a[col] + r * 0.6);
+      liquid.b[col] *= 1 - Math.min(0.8, r * 5);
+    });
     this.moveEmbers(dt, motion.energy);
   }
 
@@ -174,7 +121,7 @@ class LavaWorld implements World {
     }
     this.heat = heat / n;
     this.crust = crust / n;
-    const { bodies } = this.sim;
+    const { bodies } = this.floaters;
     for (const body of bodies) {
       const goal = body.wet > 0.05 ? 0.25 + a[this.liquid.index(body.x)] * 0.75 : 0;
       body.heat += (goal - body.heat) * dt * (goal > body.heat ? 0.55 : 0.18);
@@ -212,7 +159,7 @@ class LavaWorld implements World {
     const y = liquid.heightAt(x);
     for (let i = 0; i < count; i++) {
       const s = rand(-1, 1);
-      this.drops.add(x + s * size * 0.6, y, s * power * 0.5, power * rand(0.6, 1.35), rand(0.04, 0.12), rand(0.8, 1), 6);
+      this.splashes.drops.add(x + s * size * 0.6, y, s * power * 0.5, power * rand(0.6, 1.35), rand(0.04, 0.12), rand(0.8, 1), 6);
     }
     for (let i = 0; i < count; i++) this.spark(x + rand(-size, size), y, rand(-1.5, 1.5), rand(1, power));
     liquid.impulse(x, size, -power * 0.12);
@@ -253,13 +200,13 @@ class LavaWorld implements World {
       if (Math.random() < dt * 62 * force) {
         const y = this.liquid.heightAt(x);
         const up = rand(7, 15.5) * (0.5 + force * 0.5);
-        this.drops.add(x + rand(-0.22, 0.22), y, rand(-2.6, 2.6), up, rand(0.07, 0.21), 1.1, 6);
+        this.splashes.drops.add(x + rand(-0.22, 0.22), y, rand(-2.6, 2.6), up, rand(0.07, 0.21), 1.1, 6);
       }
       if (Math.random() < dt * 60 * force) {
         this.spark(x + rand(-0.4, 0.4), this.liquid.heightAt(x), rand(-3, 3), rand(5, 13));
       }
     }
-    for (const b of this.sim.bodies) {
+    for (const b of this.floaters.bodies) {
       for (const x of this.vents) {
         const d = Math.abs(b.x - x);
         if (d < 1.4 && b.wet > 0.1) b.vy += (1.4 - d) * 26 * force * dt;
@@ -279,47 +226,18 @@ class LavaWorld implements World {
       if (up < 3.2) continue;
       const wall = i < 3 || i > n - 4 ? 2 : 1;
       if (Math.random() > Math.min(9, up - 3.2) * dt * dx * 7 * wall) continue;
-      this.drops.add(
+      this.splashes.drops.add(
         (i + Math.random()) * dx, h[i], vx[i] * 0.8 + rand(-1.4, 1.4), Math.min(12, up * rand(0.6, 1.1)),
         rand(0.04, 0.15), Math.min(1, 0.45 + a[i] * 0.6), 6,
       );
       if (Math.random() < 0.6) this.spark(i * dx, h[i], vx[i] + rand(-2, 2), up * rand(0.8, 1.4));
     }
-    for (const b of this.sim.bodies) {
+    for (const b of this.floaters.bodies) {
       if (b.impact < 4.5 || Math.random() > dt * 45 * (0.4 + energy)) continue;
       const y = this.liquid.heightAt(b.impactX);
       const s = Math.random() < 0.5 ? -1 : 1;
-      this.drops.add(b.impactX + s * 0.2, y, s * rand(1, 4), b.impact * rand(0.4, 0.8), rand(0.05, 0.15), 0.9, 6);
+      this.splashes.drops.add(b.impactX + s * 0.2, y, s * rand(1, 4), b.impact * rand(0.4, 0.8), rand(0.05, 0.15), 0.9, 6);
       this.crack(b.impactX, b.scale * 0.35, 0.3);
-    }
-  }
-
-  private moveDrops(dt: number, ax: number): void {
-    const { drops, liquid } = this;
-    const d = drops.data;
-    const W = this.width;
-    for (let i = drops.count - 1; i >= 0; i--) {
-      const o = i * P_STRIDE;
-      d[o + P.vx] += ax * 0.25 * dt;
-      d[o + P.vy] -= GRAVITY * 0.8 * dt;
-      d[o + P.x] += d[o + P.vx] * dt;
-      d[o + P.y] += d[o + P.vy] * dt;
-      d[o + P.heat] = Math.max(0.3, d[o + P.heat] - dt * 0.22);
-      d[o + P.life] -= dt;
-      const x = d[o + P.x];
-      if (x < 0 || x > W) {
-        d[o + P.x] = x < 0 ? 0 : W;
-        d[o + P.vx] *= -0.3;
-      }
-      const landed = d[o + P.vy] < 0 && d[o + P.y] < liquid.heightAt(x) - d[o + P.size] * 0.6;
-      if (landed) {
-        const r = d[o + P.size];
-        const col = liquid.index(x);
-        liquid.a[col] = Math.min(1.1, liquid.a[col] + r * 0.6);
-        liquid.b[col] *= 1 - Math.min(0.8, r * 5);
-        liquid.impulse(x, 0.18, d[o + P.vy] * r * 0.35);
-      }
-      if (landed || d[o + P.life] <= 0) drops.remove(i);
     }
   }
 
@@ -347,38 +265,22 @@ class LavaWorld implements World {
   }
 
   render(f: Frame): void {
-    const { gl, liquid, scene, body, goo, ember } = this;
-    const { bodies } = this.sim;
+    const { gl, liquid, scene, body, ember } = this;
     liquid.upload();
 
-    const gw = Math.round(f.target.w * GOO_SCALE);
-    const gh = Math.round(f.target.h * GOO_SCALE);
-    if (!this.gooTarget || this.gooTarget.w !== gw || this.gooTarget.h !== gh) {
-      deleteTarget(gl, this.gooTarget);
-      this.gooTarget = createTarget(gl, gw, gh);
-    }
     const time = this.time % 3600;
     const glow = 0.35 + this.heat * 0.95 - this.crust * 0.3;
 
-    // 1. Splashes
-    bindTarget(gl, this.gooTarget);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE);
-    gl.useProgram(goo.handle);
-    this.view(goo, f);
-    this.dropBatch.data.set(this.drops.data.subarray(0, this.drops.count * P_STRIDE));
-    this.dropBatch.count = this.drops.count;
-    this.dropBatch.draw();
+    const goo = this.splashes.render(f);
 
-    // 2. Cave and lava
+    // Cave and lava
     bindTarget(gl, f.target);
     gl.disable(gl.BLEND);
     gl.useProgram(scene.handle);
     this.view(scene, f);
     bindTexture(gl, 0, liquid.tex, scene.u.surf);
     bindTexture(gl, 1, this.noise.tex, scene.u.noise);
-    bindTexture(gl, 2, this.gooTarget.tex, scene.u.goo);
+    bindTexture(gl, 2, goo, scene.u.goo);
     gl.uniform1f(scene.u.rest, REST);
     gl.uniform1f(scene.u.time, time);
     gl.uniform1f(scene.u.glow, glow);
@@ -386,24 +288,7 @@ class LavaWorld implements World {
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    // 3. Letters and rocks
-    const out = this.bodyBatch.data;
-    bodies.forEach((b: Body, i) => {
-      const o = i * 8;
-      const co = Math.cos(b.angle);
-      const si = Math.sin(b.angle);
-      const cx = b.shape.cx * b.scale;
-      const cy = b.shape.cy * b.scale;
-      out[o] = b.x - cx * co + cy * si;
-      out[o + 1] = b.y - cx * si - cy * co;
-      out[o + 2] = co;
-      out[o + 3] = si;
-      out[o + 4] = b.scale;
-      out[o + 5] = b.shape.slot;
-      out[o + 6] = b.heat;
-      out[o + 7] = b.seed;
-    });
-    this.bodyBatch.count = bodies.length;
+    // Letters and rocks
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(body.handle);
@@ -415,9 +300,9 @@ class LavaWorld implements World {
     gl.uniform1f(body.u.glow, glow);
     gl.uniform1f(body.u.flash, this.flash);
     gl.uniform1f(body.u.cells, this.atlas.count);
-    this.bodyBatch.draw();
+    this.floaters.draw();
 
-    // 4. Embers
+    // Embers
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.useProgram(ember.handle);
     this.view(ember, f);
@@ -433,15 +318,15 @@ class LavaWorld implements World {
   }
 
   grab(x: number, y: number): boolean {
-    return this.sim.grab(x, y, 0.4);
+    return this.floaters.sim.grab(x, y, 0.4);
   }
 
   drag(x: number, y: number): void {
-    this.sim.move(x, y);
+    this.floaters.sim.move(x, y);
   }
 
   release(): void {
-    this.sim.release();
+    this.floaters.sim.release();
   }
 
   tap(x: number): void {
@@ -467,12 +352,13 @@ class LavaWorld implements World {
   dispose(): void {
     const { gl } = this;
     this.liquid.dispose();
-    deleteTarget(gl, this.gooTarget);
+    this.floaters.dispose();
+    this.splashes.dispose();
+    this.emberBatch.dispose();
     deleteTarget(gl, this.noise);
     gl.deleteTexture(this.atlas.tex);
     gl.deleteVertexArray(this.vao);
-    [this.bodyBatch, this.dropBatch, this.emberBatch].forEach((b) => b.dispose());
-    [this.scene, this.body, this.goo, this.ember].forEach((p) => gl.deleteProgram(p.handle));
+    [this.scene, this.body, this.ember].forEach((p) => gl.deleteProgram(p.handle));
   }
 }
 
@@ -483,7 +369,6 @@ export const lava: WorldDef = {
   tapHint: 'Tap to pop a bubble',
   async create(gl) {
     await document.fonts.load(`100px ${FONT}`, WORD);
-    const sources: ShapeSource[] = [...[...WORD].map((letter) => ({ letter })), ...ROCKS];
-    return new LavaWorld(gl, buildAtlas(gl, sources, FONT));
+    return new LavaWorld(gl, buildAtlas(gl, wordShapes(WORD), FONT));
   },
 };
