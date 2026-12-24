@@ -1,0 +1,320 @@
+import type { Shape } from './shapes';
+import type { LiquidSurface } from './surface';
+
+/** A rigid shape made of circles. Mass is normalised out, so sizes mix freely. */
+export interface Body {
+  shape: Shape;
+  x: number;
+  y: number;
+  angle: number;
+  vx: number;
+  vy: number;
+  spin: number;
+  /** World units per atlas cell. */
+  scale: number;
+  mass: number;
+  /** Moment of inertia per unit mass. */
+  inertia: number;
+  /** Bounding radius. */
+  reach: number;
+  /** Relative to the liquid: below 1 floats. */
+  density: number;
+  /** How strongly it rights itself, whatever its size. Keeps letters readable. */
+  keel: number;
+  /** 0..1, how much of it is under the surface. */
+  wet: number;
+  heat: number;
+  seed: number;
+  /** Circle centres in world space, refreshed every step. */
+  points: Float32Array;
+  /** Share of the total area held by each circle. */
+  share: Float32Array;
+  /** Hardest entry into the liquid this step, for splashes. */
+  impact: number;
+  impactX: number;
+}
+
+export function createBody(
+  shape: Shape, x: number, y: number, scale: number, density: number, keel: number,
+): Body {
+  const n = shape.circles.length / 3;
+  const share = new Float32Array(n);
+  let area = 0;
+  for (let i = 0; i < n; i++) area += share[i] = shape.circles[i * 3 + 2] ** 2;
+  for (let i = 0; i < n; i++) share[i] /= area;
+  const b: Body = {
+    shape, x, y, angle: 0, vx: 0, vy: 0, spin: 0, scale: 1, mass: 1, inertia: 1, reach: 1,
+    density, keel, wet: 0, heat: 0, seed: Math.random(), points: new Float32Array(n * 2), share,
+    impact: 0, impactX: 0,
+  };
+  scaleBody(b, scale);
+  return b;
+}
+
+export function scaleBody(b: Body, scale: number): void {
+  const c = b.shape.circles;
+  b.scale = scale;
+  let inertia = 0;
+  let reach = 0;
+  let area = 0;
+  for (let i = 0; i < b.share.length; i++) {
+    const d = Math.hypot(c[i * 3], c[i * 3 + 1]);
+    const r = c[i * 3 + 2];
+    inertia += b.share[i] * (d * d + r * r * 0.5);
+    reach = Math.max(reach, d + r);
+    area += r * r;
+  }
+  b.inertia = inertia * scale * scale;
+  b.reach = reach * scale;
+  b.mass = area * scale * scale * b.density;
+}
+
+function place(b: Body): void {
+  const c = b.shape.circles;
+  const co = Math.cos(b.angle) * b.scale;
+  const si = Math.sin(b.angle) * b.scale;
+  for (let i = 0, n = b.share.length; i < n; i++) {
+    const px = c[i * 3];
+    const py = c[i * 3 + 1];
+    b.points[i * 2] = b.x + px * co - py * si;
+    b.points[i * 2 + 1] = b.y + px * si + py * co;
+  }
+}
+
+export class BodySim {
+  readonly bodies: Body[] = [];
+  width = 0;
+  private held: Body | null = null;
+  private anchorX = 0;
+  private anchorY = 0;
+  private toX = 0;
+  private toY = 0;
+
+  constructor(private liquid: LiquidSurface) {}
+
+  resize(width: number): void {
+    const k = this.width ? width / this.width : 1;
+    for (const b of this.bodies) {
+      b.x *= k;
+      place(b);
+    }
+    this.width = width;
+  }
+
+  /**
+   * @param drag how thick the liquid is
+   * @param grip extra drag per column (e.g. a solid crust), indexed like the surface
+   */
+  step(dt: number, ax: number, ay: number, drag: number, grip: Float32Array): void {
+    const { liquid, bodies } = this;
+    const g = liquid.gravity;
+    const lift = Math.max(2, g - ay);
+
+    for (const b of bodies) {
+      let fx = ax;
+      let fy = ay - g;
+      let torque = (-b.keel / b.scale) * Math.sin(b.angle);
+      let wet = 0;
+      b.impact = 0;
+      const c = b.shape.circles;
+      for (let i = 0, n = b.share.length; i < n; i++) {
+        const px = b.points[i * 2];
+        const py = b.points[i * 2 + 1];
+        const r = c[i * 3 + 2] * b.scale;
+        const depth = liquid.heightAt(px) - (py - r);
+        if (depth <= 0) continue;
+        const under = Math.min(1, depth / (2 * r));
+        const share = b.share[i] * under;
+        const col = liquid.index(px);
+        const rx = px - b.x;
+        const ry = py - b.y;
+        // Liquid moves with the surface near the top and not at all at the bottom.
+        const relX = liquid.vx[col] - (b.vx - b.spin * ry);
+        const relY = liquid.vy[col] * Math.min(1, Math.max(0, py / liquid.h[col])) - (b.vy + b.spin * rx);
+        const k = drag + grip[col];
+        const ix = relX * k * share;
+        const iy = relY * k * share + (lift / b.density) * share;
+        fx += ix;
+        fy += iy;
+        torque += (rx * iy - ry * ix) / b.inertia;
+        wet += share;
+        // Shove the liquid aside when moving through it.
+        const reach = Math.max(1, Math.round(r / liquid.dx));
+        const push = Math.max(-6, Math.min(6, relY)) * under * r * 0.9;
+        for (let j = Math.max(0, col - reach), e = Math.min(liquid.n - 1, col + reach); j <= e; j++) {
+          liquid.pressure[j] += push * (1 - Math.abs(j - col) / (reach + 1));
+        }
+        if (under < 1 && relY > b.impact) {
+          b.impact = relY;
+          b.impactX = px;
+        }
+      }
+      b.wet = wet;
+      b.vx += fx * dt;
+      b.vy += fy * dt;
+      b.spin += torque * dt;
+      b.spin *= Math.exp(-(0.4 + wet * 2.2) * dt);
+    }
+
+    if (this.held) this.pull(this.held, dt);
+
+    for (const b of bodies) {
+      const speed = Math.hypot(b.vx, b.vy);
+      if (speed > 34) {
+        b.vx *= 34 / speed;
+        b.vy *= 34 / speed;
+      }
+      b.spin = Math.max(-9, Math.min(9, b.spin));
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.angle += b.spin * dt;
+      place(b);
+    }
+    for (let i = 0; i < bodies.length; i++) {
+      for (let j = i + 1; j < bodies.length; j++) this.collide(bodies[i], bodies[j]);
+      this.contain(bodies[i]);
+    }
+  }
+
+  private pull(b: Body, dt: number): void {
+    const co = Math.cos(b.angle);
+    const si = Math.sin(b.angle);
+    const rx = this.anchorX * co - this.anchorY * si;
+    const ry = this.anchorX * si + this.anchorY * co;
+    const px = b.vx - b.spin * ry;
+    const py = b.vy + b.spin * rx;
+    let fx = (this.toX - b.x - rx) * 260 - px * 26;
+    let fy = (this.toY - b.y - ry) * 260 - py * 26;
+    const f = Math.hypot(fx, fy);
+    if (f > 420) {
+      fx *= 420 / f;
+      fy *= 420 / f;
+    }
+    b.vx += fx * dt;
+    b.vy += fy * dt;
+    b.spin += (((rx * fy - ry * fx) / b.inertia) * 0.35 - b.spin * 5) * dt;
+  }
+
+  private collide(a: Body, b: Body): void {
+    const gap = a.reach + b.reach;
+    if (Math.abs(a.x - b.x) > gap || Math.abs(a.y - b.y) > gap) return;
+    const ca = a.shape.circles;
+    const cb = b.shape.circles;
+    // Only the deepest contact pushes, which keeps stacks calm.
+    let depth = 0;
+    let nx = 0, ny = 0, hx = 0, hy = 0;
+    for (let i = 0, n = a.share.length; i < n; i++) {
+      const ax = a.points[i * 2];
+      const ay = a.points[i * 2 + 1];
+      const ra = ca[i * 3 + 2] * a.scale;
+      if (Math.abs(ax - b.x) > b.reach + ra || Math.abs(ay - b.y) > b.reach + ra) continue;
+      for (let j = 0, m = b.share.length; j < m; j++) {
+        const dx = b.points[j * 2] - ax;
+        const dy = b.points[j * 2 + 1] - ay;
+        const r = ra + cb[j * 3 + 2] * b.scale;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= r * r) continue;
+        const d = Math.sqrt(d2) || 1e-4;
+        if (r - d > depth) {
+          depth = r - d;
+          nx = dx / d;
+          ny = dy / d;
+          hx = ax + nx * ra;
+          hy = ay + ny * ra;
+        }
+      }
+    }
+    if (depth <= 0) return;
+    const ima = 1 / a.mass;
+    const imb = 1 / b.mass;
+    const fix = (Math.min(depth, 0.25) * 0.35) / (ima + imb);
+    a.x -= nx * fix * ima;
+    a.y -= ny * fix * ima;
+    b.x += nx * fix * imb;
+    b.y += ny * fix * imb;
+
+    const rax = hx - a.x, ray = hy - a.y;
+    const rbx = hx - b.x, rby = hy - b.y;
+    const vx = b.vx - b.spin * rby - a.vx + a.spin * ray;
+    const vy = b.vy + b.spin * rbx - a.vy - a.spin * rax;
+    const vn = vx * nx + vy * ny;
+    if (vn < 0) {
+      const ta = rax * ny - ray * nx;
+      const tb = rbx * ny - rby * nx;
+      const bounce = vn < -1.5 ? 1.25 : 1;
+      const j = (-bounce * vn) /
+        (ima + imb + (ta * ta * ima) / a.inertia + (tb * tb * imb) / b.inertia);
+      this.hit(a, -j * nx, -j * ny, rax, ray);
+      this.hit(b, j * nx, j * ny, rbx, rby);
+      const vt = -vx * ny + vy * nx;
+      const f = Math.max(-j * 0.3, Math.min(j * 0.3, (-vt * 0.5) / (ima + imb)));
+      this.hit(a, f * ny, -f * nx, rax, ray);
+      this.hit(b, -f * ny, f * nx, rbx, rby);
+    }
+  }
+
+  private hit(b: Body, jx: number, jy: number, rx: number, ry: number): void {
+    b.vx += jx / b.mass;
+    b.vy += jy / b.mass;
+    b.spin += (rx * jy - ry * jx) / (b.mass * b.inertia);
+  }
+
+  /** Walls, floor, and a soft lid well above the view. */
+  private contain(b: Body): void {
+    const c = b.shape.circles;
+    for (let i = 0, n = b.share.length; i < n; i++) {
+      const px = b.points[i * 2];
+      const py = b.points[i * 2 + 1];
+      const r = c[i * 3 + 2] * b.scale;
+      if (px < r) this.wall(b, 1, 0, r - px, px, py);
+      else if (px > this.width - r) this.wall(b, -1, 0, px - this.width + r, px, py);
+      if (py < r) this.wall(b, 0, 1, r - py, px, py);
+      else if (py > 13 - r) this.wall(b, 0, -1, py - 13 + r, px, py);
+    }
+  }
+
+  private wall(b: Body, nx: number, ny: number, depth: number, px: number, py: number): void {
+    b.x += nx * depth * 0.4;
+    b.y += ny * depth * 0.4;
+    const rx = px - b.x;
+    const ry = py - b.y;
+    const vn = (b.vx - b.spin * ry) * nx + (b.vy + b.spin * rx) * ny;
+    if (vn >= 0) return;
+    const t = rx * ny - ry * nx;
+    const j = (-1.25 * vn * b.mass) / (1 + (t * t) / b.inertia);
+    this.hit(b, j * nx, j * ny, rx, ry);
+  }
+
+  grab(x: number, y: number, slop: number): boolean {
+    let best = slop;
+    for (const b of this.bodies) {
+      const c = b.shape.circles;
+      for (let i = 0; i < b.share.length; i++) {
+        const d = Math.hypot(b.points[i * 2] - x, b.points[i * 2 + 1] - y) - c[i * 3 + 2] * b.scale;
+        if (d < best) {
+          best = d;
+          this.held = b;
+        }
+      }
+    }
+    const b = this.held;
+    if (!b) return false;
+    const co = Math.cos(b.angle);
+    const si = Math.sin(b.angle);
+    const dx = x - b.x;
+    const dy = y - b.y;
+    this.anchorX = dx * co + dy * si;
+    this.anchorY = -dx * si + dy * co;
+    this.move(x, y);
+    return true;
+  }
+
+  move(x: number, y: number): void {
+    this.toX = Math.max(0, Math.min(this.width, x));
+    this.toY = Math.max(0, Math.min(11, y));
+  }
+
+  release(): void {
+    this.held = null;
+  }
+}
