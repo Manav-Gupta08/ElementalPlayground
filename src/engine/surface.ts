@@ -3,7 +3,8 @@ import { type GL, setSampling } from './gl';
 /**
  * Liquid surface as a row of columns joined by pipes. Flow moves volume
  * between neighbours, so sloshing and wall run-up come out of the maths and
- * no liquid is ever created or lost. Shared by every liquid world.
+ * nothing is ever created or lost. Give it friction and it behaves like sand:
+ * it holds a slope, and only slides once that slope gets too steep.
  */
 export class LiquidSurface {
   n = 0;
@@ -22,6 +23,8 @@ export class LiquidSurface {
   b = new Float32Array(0);
   /** Pressure from floating bodies. Cleared every step. */
   pressure = new Float32Array(0);
+  /** Only the top of a granular bed moves. Liquids move all the way down. */
+  layer = Infinity;
   private flow = new Float32Array(0);
   private next = new Float32Array(0);
   private pixels = new Float32Array(0);
@@ -52,13 +55,16 @@ export class LiquidSurface {
     setSampling(gl, gl.LINEAR, gl.CLAMP_TO_EDGE);
   }
 
-  step(dt: number, ax: number, ay: number, damping: number, viscosity: number): void {
-    const { n, dx, h, flow, vx, vy, pressure, next, shift } = this;
+  /** @param friction steepest slope each column can hold; leave out for liquids */
+  step(
+    dt: number, ax: number, ay: number, damping: number, viscosity: number, friction?: Float32Array,
+  ): void {
+    const { n, dx, h, flow, vx, vy, pressure, next, shift, layer } = this;
     const g = Math.max(4, this.gravity - ay);
     // Substep so the fastest wave never crosses more than ~half a column.
     let deepest = 0;
     for (let i = 0; i < n; i++) if (h[i] > deepest) deepest = h[i];
-    const subs = Math.min(6, Math.max(1, Math.ceil((Math.sqrt(g * deepest) * dt) / (dx * 0.55))));
+    const subs = Math.min(6, Math.max(1, Math.ceil((Math.sqrt(g * Math.min(deepest, layer)) * dt) / (dx * 0.55))));
     const s = dt / subs;
     const keep = Math.exp(-damping * s);
     const visc = Math.min(0.24, (viscosity * s) / (dx * dx));
@@ -67,7 +73,13 @@ export class LiquidSurface {
       for (let i = 1; i < n; i++) {
         const l = i - 1;
         const push = (g * (h[l] - h[i]) + pressure[l] - pressure[i]) / dx + ax;
-        flow[i] = (flow[i] + push * (h[l] + h[i]) * 0.5 * s) * keep;
+        const depth = Math.min(layer, (h[l] + h[i]) * 0.5);
+        let f = (flow[i] + push * depth * s) * keep;
+        if (friction) {
+          const grip = (friction[l] + friction[i]) * 0.5 * g * depth * s;
+          f = Math.abs(f) <= grip ? 0 : f - Math.sign(f) * grip;
+        }
+        flow[i] = f;
       }
       if (visc > 0) {
         let prev = flow[0];
@@ -93,7 +105,7 @@ export class LiquidSurface {
 
     const relax = Math.exp(-0.25 * dt);
     for (let i = 0; i < n; i++) {
-      vx[i] = (flow[i] + flow[i + 1]) / (2 * h[i]);
+      vx[i] = (flow[i] + flow[i + 1]) / (2 * Math.min(layer, h[i]));
       shift[i] = (shift[i] + vx[i] * dt) * relax;
       pressure[i] = 0;
     }

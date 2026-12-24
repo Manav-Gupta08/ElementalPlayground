@@ -104,8 +104,9 @@ export class BodySim {
   /**
    * @param drag how thick the liquid is
    * @param grip extra drag per column (e.g. a solid crust), indexed like the surface
+   * @param hold friction per column that must be overcome before anything moves (e.g. packed sand)
    */
-  step(dt: number, ax: number, ay: number, drag: number, grip: Float32Array): void {
+  step(dt: number, ax: number, ay: number, drag: number, grip: Float32Array, hold?: Float32Array): void {
     const { liquid, bodies } = this;
     const g = liquid.gravity;
     const lift = Math.max(2, g - ay);
@@ -115,6 +116,7 @@ export class BodySim {
       let fy = ay - g;
       let torque = (-b.keel / b.scale) * Math.sin(b.angle);
       let wet = 0;
+      let held = 0;
       b.impact = 0;
       const c = b.shape.circles;
       for (let i = 0, n = b.share.length; i < n; i++) {
@@ -138,6 +140,7 @@ export class BodySim {
         fy += iy;
         torque += (rx * iy - ry * ix) / b.inertia;
         wet += share;
+        if (hold) held += hold[col] * share;
         // Shove the liquid aside when moving through it.
         const reach = Math.max(1, Math.round(r / liquid.dx));
         const push = Math.max(-6, Math.min(6, relY)) * under * r * 0.9;
@@ -154,9 +157,16 @@ export class BodySim {
       b.vy += fy * dt;
       b.spin += torque * dt;
       b.spin *= Math.exp(-(0.4 + wet * 2.2) * dt);
+      if (b === this.held) this.pull(b, dt);
+      if (held > 0) {
+        const speed = Math.hypot(b.vx, b.vy);
+        const keep = speed > held * dt ? 1 - (held * dt) / speed : 0;
+        b.vx *= keep;
+        b.vy *= keep;
+        const turn = (held * dt * 3) / b.scale;
+        b.spin = Math.abs(b.spin) > turn ? b.spin - Math.sign(b.spin) * turn : 0;
+      }
     }
-
-    if (this.held) this.pull(this.held, dt);
 
     for (const b of bodies) {
       const speed = Math.hypot(b.vx, b.vy);

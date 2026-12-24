@@ -26,6 +26,8 @@ export interface PostSettings {
   bloom: number;
   /** Strength of the heat shimmer above the surface. 0 turns it off. */
   haze: number;
+  /** Shimmer that's there even when the surface is calm, 0..1. */
+  mirage?: number;
   exposure: number;
 }
 

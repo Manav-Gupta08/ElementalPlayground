@@ -35,7 +35,7 @@ precision highp float;
 in vec2 uv; out vec4 o;
 uniform sampler2D scene, glow, surf;
 uniform vec2 view, offset;
-uniform float rest, time, haze, bloom, exposure;
+uniform float rest, time, haze, mirage, bloom, exposure;
 vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
@@ -44,7 +44,7 @@ void main() {
   vec4 s = texture(surf, vec2(p.x / view.x, 0.5));
   float above = p.y - rest - s.r;
   // Hot air: strongest just above the surface, fading out with height.
-  float k = haze * s.b * smoothstep(-0.05, 0.35, above) * exp(-above * 0.55);
+  float k = haze * max(s.b, mirage) * smoothstep(-0.05, 0.35, above) * exp(-above * 0.55);
   vec2 w = vec2(
     sin(p.y * 7.0 - time * 5.0 + sin(p.x * 3.1 + time)) + sin(p.y * 13.0 - time * 8.3 + p.x * 4.0) * 0.5,
     sin(p.x * 6.0 + time * 3.0 + p.y * 5.0) * 0.4);
@@ -129,6 +129,7 @@ export class Post {
     gl.uniform1f(final.u.rest, surface.rest);
     gl.uniform1f(final.u.time, view.time % 600);
     gl.uniform1f(final.u.haze, settings.haze);
+    gl.uniform1f(final.u.mirage, settings.mirage ?? 0);
     gl.uniform1f(final.u.bloom, settings.bloom);
     gl.uniform1f(final.u.exposure, settings.exposure);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
