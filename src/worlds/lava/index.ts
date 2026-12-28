@@ -93,12 +93,13 @@ class LavaWorld implements World {
     const calm = 1 - this.crust * 0.6;
     for (let i = 0; i < n; i++) {
       const x = i * dx;
-      pressure[i] += (Math.sin(x * 0.8 + this.time * 0.9) + Math.sin(x * 1.7 - this.time * 1.3) * 0.6) * 1.3 * calm;
+      pressure[i] += (Math.sin(x * 0.8 + this.time * 0.9) + Math.sin(x * 1.7 - this.time * 1.3) * 0.6) * 1.3 * calm +
+        motion.ax * 0.34 * calm * (Math.sin(x * 0.7 + 1) + Math.sin(x * 1.35) * 0.5);
       grip[i] = liquid.b[i] * 7;
     }
     this.boil(dt);
     this.floaters.sim.step(dt, motion.ax * 0.55, motion.ay * 0.7, 3.2, grip);
-    liquid.step(dt, motion.ax * 0.5, motion.ay * 0.6, 0.6 + this.crust * 1.5, 0.45 + this.crust * 0.2);
+    liquid.step(dt, motion.ax * 0.7, motion.ay * 0.6, 0.6 + this.crust * 1.5, 0.45 + this.crust * 0.2);
     this.warm(dt, motion.energy);
     this.mix.step(dt, motion.ax, motion.energy);
     this.splash(dt, motion.energy);

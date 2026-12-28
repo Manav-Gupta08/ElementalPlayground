@@ -35,9 +35,13 @@ export class LiquidSurface {
   bed = new Float32Array(0);
   /** Pressure from floating bodies. Cleared every step. */
   pressure = new Float32Array(0);
+  /** How much each column spilled over this step because its wave got too steep. */
+  broken = new Float32Array(0);
   /** Only the top of a granular bed moves. Liquids move all the way down. */
   layer = Infinity;
   private flow = new Float32Array(0);
+  private pull = new Float32Array(0);
+  private sweep = new Float32Array(0);
   private next = new Float32Array(0);
   private eased = new Float32Array(0);
   private pixels = new Float32Array(0);
@@ -62,6 +66,9 @@ export class LiquidSurface {
     this.bed = stretch(this.bed, n, 0);
     this.pressure = new Float32Array(n);
     this.flow = new Float32Array(n + 1);
+    this.pull = new Float32Array(n + 1);
+    this.sweep = new Float32Array(n + 1);
+    this.broken = new Float32Array(n);
     this.next = new Float32Array(n);
     this.eased = new Float32Array(n);
     this.pixels = new Float32Array(n * 4);
@@ -80,21 +87,20 @@ export class LiquidSurface {
     // Substep so the fastest wave never crosses more than ~half a column.
     let deepest = 0;
     for (let i = 0; i < n; i++) if (h[i] > deepest) deepest = h[i];
-    const subs = Math.min(6, Math.max(1, Math.ceil((Math.sqrt(g * Math.min(deepest, layer)) * dt) / (dx * 0.55))));
+    const subs = !friction ? 2 : Math.min(6, Math.max(1, Math.ceil((Math.sqrt(g * Math.min(deepest, layer)) * dt) / (dx * 0.55))));
     const s = dt / subs;
     const keep = Math.exp(-damping * s);
     const visc = Math.min(0.24, (viscosity * s) / (dx * dx));
 
     for (let k = 0; k < subs; k++) {
-      for (let i = 1; i < n; i++) {
+      if (!friction) this.surge(g, ax, s, keep);
+      else for (let i = 1; i < n; i++) {
         const l = i - 1;
         const push = (g * (h[l] - h[i]) + pressure[l] - pressure[i]) / dx + ax;
         const depth = Math.min(layer, Math.max(0, (h[l] + h[i]) * 0.5 - Math.max(bed[l], bed[i])));
         let f = (flow[i] + push * depth * s) * keep;
-        if (friction) {
-          const grip = (friction[l] + friction[i]) * 0.5 * g * depth * s;
-          f = Math.abs(f) <= grip ? 0 : f - Math.sign(f) * grip;
-        }
+        const grip = (friction[l] + friction[i]) * 0.5 * g * depth * s;
+        f = Math.abs(f) <= grip ? 0 : f - Math.sign(f) * grip;
         flow[i] = f;
       }
       if (visc > 0) {
@@ -130,7 +136,63 @@ export class LiquidSurface {
     }
     this.carry(this.a, dt);
     this.carry(this.b, dt);
-    this.soften();
+    if (friction) this.soften();
+    else this.settle(dt);
+  }
+
+  /**
+   * Speeds up the flow of a deep liquid. Water can't move in one spot without
+   * moving its neighbours too, so the push is shared out along the surface
+   * (one sweep there and one back solves it exactly). That's what makes long
+   * swells outrun short ripples instead of everything piling up into spikes.
+   */
+  private surge(g: number, ax: number, s: number, keep: number): void {
+    const { n, dx, h, bed, flow, pressure, layer, pull, sweep } = this;
+    const share = (SWELL * SWELL) / (dx * dx);
+    pull[0] = sweep[0] = 0;
+    for (let i = 1; i < n; i++) {
+      const l = i - 1;
+      const depth = Math.min(layer, (h[l] + h[i]) * 0.5 - Math.max(bed[l], bed[i]));
+      if (depth <= 0.02) {
+        pull[i] = sweep[i] = 0;
+        continue;
+      }
+      const push = ((g * (h[l] - h[i]) + pressure[l] - pressure[i]) / dx + ax) * depth;
+      const m = 1 / (1 + share * (2 - sweep[l]));
+      sweep[i] = share * m;
+      pull[i] = (push + share * pull[l]) * m;
+    }
+    pull[n] = 0;
+    for (let i = n - 1; i > 0; i--) {
+      pull[i] += sweep[i] * pull[i + 1];
+      flow[i] = (flow[i] + pull[i] * s) * keep;
+    }
+  }
+
+  /** Surface tension flattens the smallest ripples, and waves that get too steep spill down their face. */
+  private settle(dt: number): void {
+    const { n, dx, h, bed, broken } = this;
+    const tension = Math.min(0.2, (0.03 * dt) / (dx * dx));
+    const limit = dx * STEEPEST;
+    const spill = Math.min(0.3, dt * 24);
+    broken.fill(0);
+    let before = 0;
+    for (let i = 0; i < n - 1; i++) {
+      let move = 0;
+      if (h[i] - bed[i] > 0.05 && h[i + 1] - bed[i + 1] > 0.05) {
+        const d = h[i] - h[i + 1];
+        const over = Math.abs(d) - limit;
+        move = d * tension;
+        if (over > 0) {
+          move += over * spill * Math.sign(d);
+          broken[i] += over / dx;
+          broken[i + 1] += over / dx;
+        }
+      }
+      h[i] += before - move;
+      before = move;
+    }
+    h[n - 1] += before;
   }
 
   /** Moves a channel along with the flow, so foam rides waves and heat drifts. */
@@ -147,7 +209,7 @@ export class LiquidSurface {
     }
   }
 
-  /** Rounds off single-column spikes without touching larger waves. */
+  /** Rounds off single-column spikes in loose ground without touching larger shapes. */
   private soften(): void {
     const { n, h, bed } = this;
     for (let i = 0; i < n - 1; i++) {
@@ -241,6 +303,11 @@ export class LiquidSurface {
     this.gl.deleteTexture(this.tex);
   }
 }
+
+/** How far water has to move together. Waves shorter than this lag behind long ones, as on a real sea. */
+const SWELL = 0.85;
+/** Steepest face a wave can hold before it breaks. */
+const STEEPEST = 1.05;
 
 /** Resamples a row of columns to a new count, or fills a first one. */
 export function stretch(old: Float32Array, n: number, fill: number): Float32Array<ArrayBuffer> {

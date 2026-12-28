@@ -124,11 +124,14 @@ class IceWorld implements World {
     }
 
     const open = 1 - this.ice * 0.95;
+    // Shaking doesn't move the sea evenly: some places heave more than others.
+    const shove = motion.ax * 0.42 * open;
     const swell = (1.2 + this.storm * 5) * open;
     for (let i = 0; i < n; i++) {
       const x = i * dx;
       pressure[i] += swell *
-        (Math.sin(x * 0.7 - this.time * 1.3) + Math.sin(x * 1.6 - this.time * 2.1) * 0.55 + Math.sin(x * 2.9 + this.time * 1.7) * 0.2);
+        (Math.sin(x * 0.7 - this.time * 1.3) + Math.sin(x * 1.6 - this.time * 2.1) * 0.55 + Math.sin(x * 2.9 + this.time * 1.7) * 0.2) +
+        shove * (Math.sin(x * 0.75 + 0.4) + Math.sin(x * 1.45 + 2) * 0.55);
       grip[i] = b[i] * b[i] * 26;
     }
     // A solid sheet takes the shove; open water doesn't.
@@ -138,7 +141,7 @@ class IceWorld implements World {
     this.mix.step(dt, motion.ax, motion.energy);
     this.floaters.sim.ground = this.mix.footing;
     this.floaters.sim.step(dt, ax * 0.55, ay * 0.7, 2, grip);
-    liquid.step(dt, ax * 0.5, ay * 0.6, 0.3 + this.ice * this.ice * 7, 0.22 + this.ice * 0.5);
+    liquid.step(dt, ax * 0.75, ay * 0.6, 0.3 + this.ice * this.ice * 7, 0.22 + this.ice * 0.5);
     this.freeze(dt);
     this.splash(dt, motion.energy);
     this.splashes.step(dt, motion.ax + this.wind, 0, this.floaters.bodies, (col, r) => {
@@ -188,7 +191,7 @@ class IceWorld implements World {
   /** Ice starts at the edges and around the letters, then spreads as a front. */
   private freeze(dt: number): void {
     const { liquid } = this;
-    const { n, dx, h, bed, a, b, vx, vy } = liquid;
+    const { n, dx, h, bed, a, b, vx, vy, broken } = liquid;
     const { mix } = this;
     const still = this.quiet > PATIENCE;
     const fast = this.snap > 0 ? 3.2 : 1;
@@ -207,7 +210,7 @@ class IceWorld implements World {
       const j = i + 1 < n ? i + 1 : i;
       const curA = a[i];
       const curB = b[i];
-      const churn = Math.max(0, Math.abs(vx[i]) + Math.abs(vy[i]) - 1);
+      const churn = Math.max(0, Math.abs(vx[i]) * 0.5 + Math.abs(vy[i]) * 0.5 - 1.2) + broken[i] * 9;
       let foam = curA + (pa + a[j] - 2 * curA) * 3 * dt;
       foam += (Math.min(3, churn * 0.4) * (1 - curB) * (1 - foam) - foam * 0.65) * dt;
       let ice = curB;
@@ -262,10 +265,11 @@ class IceWorld implements World {
 
   private splash(dt: number, energy: number): void {
     const { liquid } = this;
-    const { n, dx, h, vx, vy, b } = liquid;
+    const { n, dx, h, vx, vy, b, broken } = liquid;
     const limit = 3 - this.storm;
     for (let i = 0; i < n; i++) {
-      const up = vy[i];
+      // Breaking crests throw spray too.
+      const up = vy[i] + Math.min(5, broken[i] * 9);
       if (up < limit || b[i] > 0.6) continue;
       const wall = i < 3 || i > n - 4 ? 2 : 1;
       if (Math.random() > Math.min(9, up - limit) * dt * dx * 9 * wall) continue;

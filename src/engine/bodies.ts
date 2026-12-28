@@ -187,9 +187,11 @@ export class BodySim {
         }
       }
       b.wet = wet;
-      b.vx += fx * dt;
-      b.vy += fy * dt;
-      b.spin += torque * dt;
+      // To move, a floating thing has to move the liquid around it as well. That gives it weight.
+      const heft = hold ? 1 : 1 / (1 + (0.4 * wet) / b.density);
+      b.vx += fx * heft * dt;
+      b.vy += fy * heft * dt;
+      b.spin += torque * heft * dt;
       b.spin *= Math.exp(-(0.4 + wet * 2.2) * dt);
       if (b === this.held) this.pull(b, dt);
       if (held > 0) {
