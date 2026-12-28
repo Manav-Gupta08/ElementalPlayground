@@ -1,5 +1,7 @@
 # Elemental Playground
 
+**Play it: https://manav-gupta08.github.io/ElementalPlayground/**
+
 Small physical worlds you can shake, poke and throw things into. There are four so far, and you can pour each one into the others:
 
 - **Lava:** heats up and cracks when you shake it, crusts over when you don't, and erupts if you keep going.
@@ -12,6 +14,8 @@ npm install
 npm run dev      # http://localhost:5173
 npm run build    # type-check and build to dist/
 ```
+
+Every push to `main` is built and published to GitHub Pages.
 
 Needs Node 18 or newer and a browser with WebGL 2.
 
