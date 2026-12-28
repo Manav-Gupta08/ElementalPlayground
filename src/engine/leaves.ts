@@ -1,5 +1,57 @@
-import type { Body } from '../../engine/bodies';
-import type { LiquidSurface } from '../../engine/surface';
+import type { Body } from './bodies';
+import { type GL, type Program, QUAD_CORNER, QuadBatch, createProgram } from './gl';
+import type { LiquidSurface } from './surface';
+import type { Frame } from './world';
+
+const LEAF_VS = `#version 300 es
+layout(location = 0) in vec4 a; layout(location = 1) in vec4 b;
+uniform vec2 view, offset; uniform float pixel;
+out vec2 q; flat out vec4 k; flat out float wide;
+${QUAD_CORNER}
+void main() {
+  q = quadCorner();
+  float size = max(b.x, pixel * 1.1);
+  // Seen edge-on, a leaf is a sliver.
+  wide = max(a.w, .16);
+  vec2 c = q * size * vec2(1., wide);
+  vec2 r = vec2(c.x * cos(a.z) - c.y * sin(a.z), c.x * sin(a.z) + c.y * cos(a.z));
+  k = b;
+  gl_Position = vec4((a.xy + r + offset) / view * 2. - 1., 0, 1);
+}`;
+
+const LEAF_FS = `#version 300 es
+precision mediump float;
+in vec2 q; flat in vec4 k; flat in float wide; out vec4 o;
+uniform float light;
+vec3 autumn(float t) {
+  vec3 c = mix(vec3(.86, .56, .08), vec3(.86, .28, .035), smoothstep(.15, .5, t));
+  c = mix(c, vec3(.56, .075, .030), smoothstep(.5, .8, t));
+  return mix(c, vec3(.36, .40, .07), smoothstep(.16, .0, t));
+}
+void main() {
+  float d, vein;
+  float x = q.x * 1.05;
+  if (k.w < .62) {
+    // A plain pointed leaf with a stalk.
+    float half_ = .58 * (1. - x * x) * (1. - x * .28);
+    d = half_ - abs(q.y);
+    if (x < -.80) d = max(d, .055 - abs(q.y));
+    vein = min(abs(q.y), abs(fract((x + abs(q.y) * .8) * 3.6) - .5) * .28 + .02);
+  } else {
+    // Five lobes, like a maple.
+    float t = atan(q.y, q.x + .25), r = length(q + vec2(.25, 0));
+    float lobe = .52 + .30 * abs(cos(t * 2.5)) * (1. - abs(t) * .16) + .07 * abs(sin(t * 9.));
+    d = lobe * smoothstep(3.2, 2.4, abs(t)) - r;
+    if (q.x < -.25) d = max(d, .05 - abs(q.y));
+    vein = abs(sin(t * 2.5)) * r * .5;
+  }
+  float px = fwidth(d) + .02;
+  float a = smoothstep(-px, px, d);
+  if (a < .02) discard;
+  vec3 c = autumn(k.y) * (.62 + .5 * smoothstep(0., .10, vein)) * (.75 + .35 * q.y * wide);
+  c *= light * k.z;
+  o = vec4(c * a, a);
+}`;
 
 /** Ten floats each: place, speed, angle, spin, size, colour, rest time, seed. */
 export const L = { x: 0, y: 1, vx: 2, vy: 3, angle: 4, spin: 5, size: 6, tint: 7, rest: 8, seed: 9 } as const;
@@ -15,8 +67,13 @@ export class Leaves {
   /** How many are off the ground right now. */
   flying = 0;
 
-  constructor(readonly capacity: number) {
+  private program: Program;
+  private batch: QuadBatch;
+
+  constructor(private gl: GL, readonly capacity: number) {
     this.data = new Float32Array(capacity * L_STRIDE);
+    this.program = createProgram(gl, LEAF_VS, LEAF_FS);
+    this.batch = new QuadBatch(gl, capacity, 2);
   }
 
   add(x: number, y: number, vx: number, vy: number, size: number, tint: number): void {
@@ -45,10 +102,12 @@ export class Leaves {
   /**
    * @param wind air speed at a point, written into `out`
    * @param settle called when a leaf has lain still long enough to join the litter
+   * @param burns says whether a leaf at this point has caught fire, which uses it up
    */
   step(
     dt: number, ax: number, ground: LiquidSurface, bodies: Body[],
     wind: (x: number, y: number, seed: number, out: Float32Array) => void, settle: (x: number) => void,
+    burns?: (x: number, y: number) => boolean,
   ): void {
     const d = this.data;
     const air = WIND;
@@ -59,6 +118,10 @@ export class Leaves {
       const seed = d[o + L.seed];
       const x = d[o + L.x];
       const floor = ground.heightAt(x);
+      if (burns?.(x, d[o + L.y])) {
+        this.remove(i);
+        continue;
+      }
       wind(x, d[o + L.y], seed, air);
       if (d[o + L.rest] > 0) {
         // Lying down. It stays until something moves it.
@@ -148,6 +211,39 @@ export class Leaves {
         return;
       }
     }
+  }
+
+  /** @param light brightness of the surroundings */
+  draw(f: Frame, light: number): void {
+    const { gl, program, batch } = this;
+    const from = this.data;
+    const to = batch.data;
+    for (let i = 0, p = 0; i < this.count; i++) {
+      const o = i * L_STRIDE;
+      const s = from[o + L.seed];
+      const rest = from[o + L.rest];
+      to[p++] = from[o + L.x];
+      to[p++] = from[o + L.y];
+      to[p++] = from[o + L.angle];
+      // It rolls about its long axis as it falls, and lies half flat once down.
+      to[p++] = rest > 0 ? 0.35 + s * 0.35 : Math.abs(Math.cos(from[o + L.angle] * 1.3 + f.time * (1 + s * 2) + s * 20));
+      to[p++] = from[o + L.size];
+      to[p++] = from[o + L.tint];
+      to[p++] = rest > 0 ? 0.62 : 1.15;
+      to[p++] = s;
+    }
+    gl.useProgram(program.handle);
+    gl.uniform2f(program.u.view, f.width, f.height);
+    gl.uniform2f(program.u.offset, f.offsetX, f.offsetY);
+    gl.uniform1f(program.u.pixel, f.height / f.target.h);
+    gl.uniform1f(program.u.light, light);
+    batch.count = this.count;
+    batch.draw();
+  }
+
+  dispose(): void {
+    this.batch.dispose();
+    this.gl.deleteProgram(this.program.handle);
   }
 }
 

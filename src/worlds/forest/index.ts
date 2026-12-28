@@ -3,15 +3,15 @@ import {
   type GL, type Program, type Target, FULLSCREEN_VS, QuadBatch, bindTarget, bindTexture, createProgram,
   createTarget, deleteTarget,
 } from '../../engine/gl';
+import { L, L_STRIDE, Leaves } from '../../engine/leaves';
 import { bakeNoise } from '../../engine/noise';
 import { P, P_STRIDE, Particles } from '../../engine/particles';
 import { type Atlas, buildAtlas } from '../../engine/shapes';
 import { LiquidSurface } from '../../engine/surface';
 import type { Frame, Motion, Status, World, WorldDef } from '../../engine/world';
 import { Birds } from './birds';
-import { L, L_STRIDE, Leaves } from './leaves';
 import {
-  BIRD_FS, BIRD_VS, BODY_FS, FLY_FS, FLY_VS, FRINGE_FS, LEAF_FS, LEAF_VS, SCENE_FS, WOOD_FS,
+  BIRD_FS, BIRD_VS, BODY_FS, FLY_FS, FLY_VS, FRINGE_FS, SCENE_FS, WOOD_FS,
 } from './shaders';
 
 const FONT = '"Dela Gothic One"';
@@ -32,7 +32,7 @@ class ForestWorld implements World {
   readonly surface: { tex: WebGLTexture; rest: number };
   private ground: LiquidSurface;
   private floaters: Floaters;
-  private leaves = new Leaves(760);
+  private leaves: Leaves;
   private birds = new Birds();
   private lights = new Particles(110);
   private friction = new Float32Array(0);
@@ -59,13 +59,11 @@ class ForestWorld implements World {
   private backdrop: Target | null = null;
   private scene: Program;
   private body: Program;
-  private leaf: Program;
   private bird: Program;
   private fly: Program;
   private fringe: Program;
   private noise: Target;
   private vao: WebGLVertexArrayObject;
-  private leafBatch: QuadBatch;
   private birdBatch: QuadBatch;
   private flyBatch: QuadBatch;
 
@@ -73,16 +71,15 @@ class ForestWorld implements World {
     this.ground = new LiquidSurface(gl, REST, GRAVITY);
     this.ground.layer = 1.1;
     this.surface = { tex: this.ground.tex, rest: REST };
+    this.leaves = new Leaves(gl, 760);
     this.floaters = new Floaters(gl, this.ground, atlas, WORD.length, { letters: 0.14, rocks: 0.4, rise: 0.29 });
     this.wood = createProgram(gl, FULLSCREEN_VS, WOOD_FS);
     this.scene = createProgram(gl, FULLSCREEN_VS, SCENE_FS);
     this.body = createProgram(gl, BODY_VS, BODY_FS);
-    this.leaf = createProgram(gl, LEAF_VS, LEAF_FS);
     this.bird = createProgram(gl, BIRD_VS, BIRD_FS);
     this.fly = createProgram(gl, FLY_VS, FLY_FS);
     this.fringe = createProgram(gl, FULLSCREEN_VS, FRINGE_FS);
     this.vao = gl.createVertexArray()!;
-    this.leafBatch = new QuadBatch(gl, this.leaves.capacity, 2);
     this.birdBatch = new QuadBatch(gl, 16, 2);
     this.flyBatch = new QuadBatch(gl, this.lights.capacity, 2);
     this.noise = bakeNoise(gl);
@@ -268,7 +265,7 @@ class ForestWorld implements World {
   private flies = 0;
 
   render(f: Frame): void {
-    const { gl, wood, scene, body, leaf, bird, fly, fringe } = this;
+    const { gl, wood, scene, body, bird, fly, fringe } = this;
     this.ground.upload();
     const w = Math.round(f.target.w / 2);
     const h = Math.round(f.target.h / 2);
@@ -314,7 +311,7 @@ class ForestWorld implements World {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disable(gl.SCISSOR_TEST);
 
-    this.drawLeaves(f, leaf);
+    this.leaves.draw(f, 1.15 - this.dusk * 0.81);
     this.drawBirds(f, bird);
 
     gl.blendFunc(gl.ONE, gl.ONE);
@@ -340,33 +337,6 @@ class ForestWorld implements World {
     }
     this.flyBatch.count = this.lights.count;
     this.flyBatch.draw();
-  }
-
-  private drawLeaves(f: Frame, leaf: Program): void {
-    const { gl, leaves, leafBatch } = this;
-    const from = leaves.data;
-    const to = leafBatch.data;
-    for (let i = 0, p = 0; i < leaves.count; i++) {
-      const o = i * L_STRIDE;
-      const s = from[o + L.seed];
-      const rest = from[o + L.rest];
-      to[p++] = from[o + L.x];
-      to[p++] = from[o + L.y];
-      to[p++] = from[o + L.angle];
-      // It rolls about its long axis as it falls, and lies half flat once down.
-      to[p++] = rest > 0 ? 0.35 + s * 0.35 : Math.abs(Math.cos(from[o + L.angle] * 1.3 + this.time * (1 + s * 2) + s * 20));
-      to[p++] = from[o + L.size];
-      to[p++] = from[o + L.tint];
-      to[p++] = rest > 0 ? 0.62 : 1.15;
-      to[p++] = s;
-    }
-    gl.useProgram(leaf.handle);
-    gl.uniform2f(leaf.u.view, f.width, f.height);
-    gl.uniform2f(leaf.u.offset, f.offsetX, f.offsetY);
-    gl.uniform1f(leaf.u.pixel, f.height / f.target.h);
-    gl.uniform1f(leaf.u.dusk, this.dusk);
-    leafBatch.count = leaves.count;
-    leafBatch.draw();
   }
 
   private drawBirds(f: Frame, bird: Program): void {
@@ -452,12 +422,12 @@ class ForestWorld implements World {
     const { gl } = this;
     this.ground.dispose();
     this.floaters.dispose();
-    [this.leafBatch, this.birdBatch, this.flyBatch].forEach((b) => b.dispose());
+    [this.leaves, this.birdBatch, this.flyBatch].forEach((b) => b.dispose());
     deleteTarget(gl, this.noise);
     deleteTarget(gl, this.backdrop);
     gl.deleteTexture(this.atlas.tex);
     gl.deleteVertexArray(this.vao);
-    [this.wood, this.scene, this.body, this.leaf, this.bird, this.fly, this.fringe].forEach((p) => gl.deleteProgram(p.handle));
+    [this.wood, this.scene, this.body, this.bird, this.fly, this.fringe].forEach((p) => gl.deleteProgram(p.handle));
   }
 }
 

@@ -345,56 +345,6 @@ void main() {
   o = vec4(c * a, a);
 }`;
 
-export const LEAF_VS = `#version 300 es
-layout(location = 0) in vec4 a; layout(location = 1) in vec4 b;
-uniform vec2 view, offset; uniform float pixel;
-out vec2 q; flat out vec4 k; flat out float wide;
-${QUAD_CORNER}
-void main() {
-  q = quadCorner();
-  float size = max(b.x, pixel * 1.1);
-  // Seen edge-on, a leaf is a sliver.
-  wide = max(a.w, .16);
-  vec2 c = q * size * vec2(1., wide);
-  vec2 r = vec2(c.x * cos(a.z) - c.y * sin(a.z), c.x * sin(a.z) + c.y * cos(a.z));
-  k = b;
-  gl_Position = vec4((a.xy + r + offset) / view * 2. - 1., 0, 1);
-}`;
-
-export const LEAF_FS = `#version 300 es
-precision mediump float;
-in vec2 q; flat in vec4 k; flat in float wide; out vec4 o;
-uniform float dusk;
-vec3 autumn(float t) {
-  vec3 c = mix(vec3(.86, .56, .08), vec3(.86, .28, .035), smoothstep(.15, .5, t));
-  c = mix(c, vec3(.56, .075, .030), smoothstep(.5, .8, t));
-  return mix(c, vec3(.36, .40, .07), smoothstep(.16, .0, t));
-}
-void main() {
-  float d, vein;
-  float x = q.x * 1.05;
-  if (k.w < .62) {
-    // A plain pointed leaf with a stalk.
-    float half_ = .58 * (1. - x * x) * (1. - x * .28);
-    d = half_ - abs(q.y);
-    if (x < -.80) d = max(d, .055 - abs(q.y));
-    vein = min(abs(q.y), abs(fract((x + abs(q.y) * .8) * 3.6) - .5) * .28 + .02);
-  } else {
-    // Five lobes, like a maple.
-    float t = atan(q.y, q.x + .25), r = length(q + vec2(.25, 0));
-    float lobe = .52 + .30 * abs(cos(t * 2.5)) * (1. - abs(t) * .16) + .07 * abs(sin(t * 9.));
-    d = lobe * smoothstep(3.2, 2.4, abs(t)) - r;
-    if (q.x < -.25) d = max(d, .05 - abs(q.y));
-    vein = abs(sin(t * 2.5)) * r * .5;
-  }
-  float px = fwidth(d) + .02;
-  float a = smoothstep(-px, px, d);
-  if (a < .02) discard;
-  vec3 c = autumn(k.y) * (.62 + .5 * smoothstep(0., .10, vein)) * (.75 + .35 * q.y * wide);
-  c *= mix(1.15, .34, dusk) * k.z;
-  o = vec4(c * a, a);
-}`;
-
 export const BIRD_VS = `#version 300 es
 layout(location = 0) in vec4 a; layout(location = 1) in vec4 b;
 uniform vec2 view, offset;
