@@ -41,7 +41,8 @@ export class Floaters {
 
   constructor(
     gl: GL, private liquid: LiquidSurface, private atlas: Atlas, private letters: number,
-    private density: { letters: number; rocks: number },
+    /** Below 1 floats. `rise` is how far up the letters start, as a share of their size. */
+    private density: { letters: number; rocks: number; rise?: number },
   ) {
     this.sim = new BodySim(liquid);
     this.bodies = this.sim.bodies;
@@ -67,7 +68,7 @@ export class Floaters {
     let x = (width - span * size - gap * (this.letters - 1)) / 2;
     for (let i = 0; i < this.letters; i++) {
       const s = shapes[i];
-      const b = createBody(s, x + (s.hw + s.cx) * size, rest + size * 0.16, size, this.density.letters, 170);
+      const b = createBody(s, x + (s.hw + s.cx) * size, rest + size * (this.density.rise ?? 0.16), size, this.density.letters, 170);
       b.angle = (Math.random() - 0.5) * 0.24;
       x += s.hw * 2 * size + gap;
       this.bodies.push(b);
