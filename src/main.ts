@@ -9,6 +9,7 @@ import { type Matter, type World, type WorldDef, VIEW_HEIGHT } from './engine/wo
 import { createHud } from './ui/hud';
 import { worlds } from './worlds';
 
+/** Longest the physics may move in one go. */
 const STEP = 1 / 120;
 const MAX_STEPS = 6;
 /** Matches the canvas fade in style.css. */
@@ -141,7 +142,6 @@ async function start(gl: WebGL2RenderingContext): Promise<void> {
 
   const showStats = new URLSearchParams(location.search).has('stats');
   let last = performance.now();
-  let debt = 0;
   let time = 0;
   let hudAt = 0;
 
@@ -153,13 +153,15 @@ async function start(gl: WebGL2RenderingContext): Promise<void> {
     if (quality.sample(dt)) resize();
 
     input.trackWindow(dt, unitsPerPixel);
-    debt = Math.min(debt + dt, STEP * MAX_STEPS);
-    while (debt >= STEP) {
-      input.step(STEP);
-      if (tool && mode === 'pour' && pointer !== -1) world.pour(tool, pourX, pourY, STEP);
-      world.step(STEP, input.motion);
-      debt -= STEP;
-      time += STEP;
+    // Split each frame into equal steps, so what's drawn is always exactly up to date and never judders.
+    const span = Math.min(Math.max(dt, 0), STEP * MAX_STEPS);
+    const steps = Math.max(1, Math.round(span / STEP));
+    const step = span / steps;
+    for (let i = 0; i < steps && step > 0; i++) {
+      input.step(step);
+      if (tool && mode === 'pour' && pointer !== -1) world.pour(tool, pourX, pourY, step);
+      world.step(step, input.motion);
+      time += step;
     }
 
     // With reduced motion the lava still reacts, but the view stays put.
