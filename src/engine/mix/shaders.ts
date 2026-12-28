@@ -97,7 +97,7 @@ void main() {
     float swirl = texture(noise, q + n.rg * .35).r;
     float t = .10 + k.r * .52 + (swirl - .5) * .95 + exp(-dd * 9.) * .12;
     float wide = .26 - (1. - k.r) * .34 - sea * step(p.y, level) * .16;
-    float skin = smoothstep(wide, wide + .05, v.b + (fine - .5) * .08) * exp(-dd * mix(1.6, .5, sea));
+    float skin = smoothstep(wide, wide + .12, v.b + (fine - .5) * .16) * exp(-dd * mix(1.6, .5, sea));
     vec3 hot = ramp(t);
     put(c, a, vec3(.03, .02, .02), inMelt);
     glow = mix(glow, mix(hot, vec3(.030, .022, .022) * (.5 + fine) + ramp(t * .42) * .5, skin * .95), inMelt);
@@ -173,11 +173,12 @@ void main() {
   float heat = g.g / max(g.r, .01);
   vec3 c = ramp(heat * .72 + (n - .5) * .5 + .10 * smoothstep(.7, 1.8, g.r)) * (1. + clamp(gy.r, -.5, .5) * .5);
   c *= mix(vec3(1), vec3(1., .80, .66) * exp(-deep * .16), step(.001, deep));
-  // Water is a lens with a bright rim and one hard highlight.
   vec3 nor = normalize(vec3(-gx.b * 1.6, -gy.b * 1.6, .7));
-  float glint = pow(max(dot(nor, normalize(vec3(.35, .75, .55))), 0.), 20.);
-  vec3 w = light * (vec3(.10, .30, .40) * (.45 + .4 * nor.y) + vec3(.28, .48, .58) * pow(1. - nor.z, 2.) + glint * .9);
-  o = vec4(c * hot + w * cool, hot + cool * .62);
+  float glint = pow(max(dot(nor, normalize(vec3(.35, .75, .55))), 0.), 40.);
+  float rim = pow(1. - nor.z, 2.5);
+  // Clear in the middle, so what's behind shows through. Only the edges and the highlight add light.
+  vec3 w = light * (vec3(.030, .095, .125) + vec3(.16, .30, .37) * rim * (.7 - .5 * nor.y) + glint * 1.1);
+  o = vec4(c * hot + w * cool, hot + cool * (.20 + rim * .30));
 }`;
 
 /** Sprites share one draw. The heat slot picks which. */
