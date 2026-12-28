@@ -2,46 +2,44 @@ import { QUAD_CORNER } from '../../engine/gl';
 import { SURFACE_AT } from '../../engine/surface';
 import { RAMP } from '../../engine/ramp';
 
-export const SCENE_FS = `#version 300 es
+/** The cave behind the pool. */
+export const BACK_FS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
-uniform sampler2D surf, noise, goo;${SURFACE_AT}
+uniform sampler2D noise;
 uniform vec2 view, offset;
 uniform float rest, time, glow, flash;
 ${RAMP}
-float h1(float n) { return fract(sin(n * 91.345) * 47453.545); }
 
-/** One row of hexagonal basalt columns. Returns rgb and coverage. */
-vec4 columns(vec2 p, float w, float seed, float gap, float dim) {
-  float c = p.x / w, id = floor(c), f = c - id;
-  float r = h1(id + seed), r2 = h1(id * 1.7 + seed + 9.);
-  // Taller towards the sides, so the middle opens into a cave.
-  float side = abs((id + .5) * w / view.x - .5) * 2.;
-  float open = mix(1., .42, smoothstep(.15, 1.05, side));
-  float ceil_ = rest + gap * open + 1.5 + r * 1.7;
-  float base = rest - 1.2 + (1. - open) * gap * .62 + r2 * 1.5;
-  // Slanted caps, like broken columns.
-  float slope = (f - .5) * w * (r - .5) * .9;
-  float top = p.y - ceil_ - slope, low = base + slope - p.y;
+/** Rough rock above and below, lit from underneath by the pool. Returns rgb and coverage. */
+vec4 crags(vec2 p, float size, float seed, float gap, float dim) {
+  // Closes in towards the sides, so the middle opens into a cave.
+  float side = p.x / view.x - .5;
+  float open = mix(1., .42, smoothstep(.15, 1.05, abs(side) * 2.));
+  float a = p.x / size;
+  float n = texture(noise, vec2(a * .050, seed * .13)).r, m = texture(noise, vec2(a * .050 + .5, seed * .27)).r;
+  float j = texture(noise, vec2(a * .13, seed * .19)).g, j2 = texture(noise, vec2(a * .13, seed * .19 + .5)).g;
+  // Stone drips into points where the roof hangs lowest.
+  float spike = pow(max(1. - abs(j - .5) * 3.2, 0.), 3.);
+  float ceil_ = rest + gap * open + 1.1 + n * 3.4 - spike * 1.5 * size;
+  float base = rest - 1.9 + (1. - open) * gap * .66 + m * 2.6 + (j2 - .5) * 1.7 * size;
+  float top = p.y - ceil_, low = base - p.y;
   float d = max(top, low);
-  float cover = smoothstep(-.012, .012, d);
-  // Three visible faces, each catching the light differently.
-  float face = f < .27 ? .55 : (f < .74 ? 1. : .38);
-  float seam = smoothstep(0., .05, f) * smoothstep(1., .95, f);
-  float grain = texture(noise, vec2(p.x * .09 + r, p.y * .035)).r;
-  float grain2 = texture(noise, p * vec2(.23, .12) + r2).g;
-  // Columns break across as well as along.
-  float j = p.y / (w * 1.25) + r * 5. + (f - .5) * (r2 - .5) * .5;
-  float joint = smoothstep(.0, .045, abs(fract(j) - .5));
-  float block = .72 + .5 * h1(floor(j + .5) + id * 3.1);
-  seam *= mix(.35, 1., joint) * block;
+  float cover = smoothstep(-.03, .03, d);
+  if (cover <= 0.) return vec4(0);
+  // Relief: whatever leans towards the light below catches it.
+  vec2 fp = vec2(p.x * .115, p.y * .060) / size + seed * .23;
+  vec2 to = vec2(-sign(side) * .009, -.010);
+  float h = texture(noise, fp).r, h2 = texture(noise, fp * 3.1 + .4).g;
+  float lean = (h - texture(noise, fp + to).r) * 7. + (h2 - texture(noise, fp * 3.1 + .4 + to).g) * 3.2;
+  float face = smoothstep(-.35, .85, lean);
+  float hollow = smoothstep(.25, .55, h) * (.55 + h2 * .9);
   float up = max(p.y - rest, 0.);
-  float lit = glow * exp(-up * .36) * face * seam * (.12 + smoothstep(.25, .75, grain) * 1.15);
-  vec3 col = vec3(1., .20, .045) * lit * .40 * dim;
+  vec3 col = vec3(1., .20, .045) * glow * exp(-up * .30) * (.04 + face * .62) * hollow * .52 * dim;
   // Faint cold daylight from a gap overhead keeps the rock from going flat.
-  col += vec3(.030, .036, .050) * face * seam * grain2 * smoothstep(1., 9., p.y) * dim;
-  // Hot under-edge on hanging columns.
-  col += vec3(1., .22, .04) * glow * exp(-max(top, 0.) * 7.) * step(low, top) * exp(-up * .3) * .32 * dim;
+  col += vec3(.034, .040, .055) * (1.2 - face) * hollow * smoothstep(1., 9., p.y) * dim;
+  // Hot rims on whatever faces the pool.
+  col += vec3(1., .22, .04) * glow * exp(-max(top, 0.) * 6.) * step(low, top) * exp(-up * .22) * .30 * dim;
   return vec4(col, cover);
 }
 
@@ -53,24 +51,60 @@ vec3 cavern(vec2 p, vec2 raw) {
   float smoke = smoothstep(.25, .8, n * .55 + n2 * .5);
   vec3 c = vec3(.013, .010, .014);
   c += vec3(.95, .17, .035) * glow * exp(-up * .50) * (.07 + smoke * .55) * exp(-x * x * 2.);
-  vec4 far = columns(raw + offset * .35, .62, 3., 5.2, .34);
+  vec4 far = crags(raw + offset * .35, .62, 3., 5.2, .40);
   c = mix(c, far.rgb + c * .35, far.a);
   c += vec3(.8, .14, .03) * glow * smoke * exp(-up * .55) * .12;
-  // Lava pouring from cracks in the roof, and the light it throws on the rock around it.
+  // Lava pouring from cracks in the roof, spreading and breaking up as it falls.
   for (int i = 0; i < 2; i++) {
     float k = float(i), at = view.x * (k < .5 ? .135 : .845) - offset.x * .35;
-    if (abs(raw.x - at) > 2.2) continue;
-    float wander = (texture(noise, vec2(raw.y * .05, .3 + k * .4)).r - .5) * .5;
-    float dx = raw.x - at - wander, wide = .055 + .035 * k + texture(noise, vec2(.7 + k * .1, raw.y * .06 + time * .02)).g * .09;
-    c += vec3(1., .20, .035) * max(exp(-abs(dx) * 1.1) - .12, 0.) * .08 * (.7 + glow * .5);
-    if (abs(dx) > .4) continue;
-    float run = texture(noise, vec2(dx * .9 + k * .4, raw.y * .10 + time * .13)).r;
-    float stream = smoothstep(wide, wide * .35, abs(dx) + (run - .5) * .10);
-    c = mix(c, ramp(.26 + run * .66 + flash * .2) * .62, stream);
+    if (abs(raw.x - at) > 2.6) continue;
+    float drop = max(rest + 7. - raw.y, 0.);
+    float dx = raw.x - at - (texture(noise, vec2(.3 + k * .4, raw.y * .045)).r - .5) * .55;
+    float wide = .09 + .04 * k + drop * .022;
+    c += vec3(1., .22, .04) * max(exp(-abs(dx) * 1.3) - .05, 0.) * (.10 + .10 * smoothstep(4., 7., drop)) * (.7 + glow * .5);
+    if (abs(dx) > wide * 2.) continue;
+    float run = texture(noise, vec2(dx * .55 / wide * .25 + k * .4, raw.y * .055 + time * .085)).r;
+    float run2 = texture(noise, vec2(dx * 1.3 + k * .7, raw.y * .13 + time * .19)).g;
+    float body = 1. - abs(dx) / wide + (run - .5) * 1.5 + (run2 - .5) * .8;
+    float stream = smoothstep(.0, .55, body);
+    c = mix(c, ramp(.20 + run * .48 + run2 * .22 + .16 * smoothstep(.4, 1.2, body)) * .70, stream * .92);
   }
-  vec4 near = columns(raw + offset * .7, 1.05, 41., 6.6, 1.);
+  vec4 near = crags(raw + offset * .7, 1.1, 41., 6.6, 1.);
   c = mix(c, near.rgb, near.a);
   return c + vec3(.9, .2, .05) * flash * exp(-up * .25) * .35;
+}
+
+void main() {
+  vec2 raw = uv * view - vec2(0, .62);
+  o = raw.y < rest - 1.6 ? vec4(0, 0, 0, 1) : vec4(cavern(raw - offset, raw), 1);
+}`;
+
+/** The pool, cut away at the front. */
+export const SCENE_FS = `#version 300 es
+precision highp float;
+in vec2 uv; out vec4 o;
+uniform sampler2D surf, noise, goo, back;${SURFACE_AT}
+uniform vec2 view, offset;
+uniform float rest, time, glow, flash;
+${RAMP}
+
+/** The top of the pool, running back into the cave: dark rafts with fire between them. */
+vec3 poolTop(vec2 raw, float heat, float crust) {
+  const float FAR = .62;
+  float t = max(rest + FAR - raw.y, 0.);
+  float z = 1. / (t + .07);
+  vec2 w = vec2((raw.x - view.x * .5) * z * .034 + 2., z * .22 + time * .0025);
+  vec2 n = texture(noise, w * .8).rg - .5;
+  vec4 v = texture(noise, w * vec2(.62, .85) + n * .07);
+  float fine = texture(noise, w * 2.6).g;
+  float gap = mix(.34, .050, smoothstep(.0, .7, crust)) + n.x * .06;
+  float raft = smoothstep(gap, gap + .05, v.b);
+  vec3 hot = ramp(.44 + heat * .34 + n.y * .5 - v.b * .3);
+  vec3 rock = vec3(.040, .028, .027) * (.4 + fine * 1.3) + ramp(.30 + heat * .30) * exp(-(v.b - gap) * 20.) * .55;
+  vec3 c = mix(hot, rock, raft);
+  // It melts into its own glow with distance.
+  vec3 far = vec3(.62, .115, .024) * (.35 + glow * .65);
+  return mix(c, far, exp(-t * 5.5) * .80) * mix(1., .80, smoothstep(.1, .8, t));
 }
 
 void main() {
@@ -94,26 +128,34 @@ void main() {
   if (depth < px && depth > -px) inside = max(inside, smoothstep(-px, px, depth));
 
   vec3 c = vec3(0);
-  if (inside < 1.) c = cavern(p, raw);
+  if (inside < 1.) {
+    c = texture(back, uv).rgb;
+    float line = smoothstep(-.03, .03, rest + .62 - raw.y + offset.y * .5);
+    if (line > 0.) c = mix(c, poolTop(raw - vec2(0, offset.y * .5), s.b, s.a), line);
+  }
+  vec3 behind = c;
   if (inside > 0.) {
     float heat = s.b, crust = s.a;
     float dd = max(depth, 0.);
     vec2 q = vec2(p.x - s.g * exp(-dd * .25), p.y - s.r * exp(-dd * .4));
-    vec2 n1 = texture(noise, q * vec2(.05, .062) + vec2(time * .0035, -time * .008)).rg;
-    float n2 = texture(noise, q * vec2(.085, .13) + (n1 - .5) * .75 + vec2(0, -time * .014)).r;
-    float n3 = texture(noise, q * vec2(.31, .40) + (n1 - .5) * 1.1 - vec2(time * .01, time * .02)).g;
-    // Bright rivers run where the noise crosses its midpoint.
-    float vein = 1. - smoothstep(0., .16, abs(n2 - .5));
+    // Slow, folding currents: each layer of noise is carried along by the one below it.
+    vec2 n0 = texture(noise, q * vec2(.021, .027) + time * vec2(.0011, -.0017)).rg - .5;
+    vec2 n1 = texture(noise, q * vec2(.042, .056) + n0 * .34 + vec2(time * .0028, -time * .0052)).rg;
+    float n2 = texture(noise, q * vec2(.070, .105) + (n1 - .5) * .62 + n0 * .3 + vec2(0, -time * .0095)).r;
+    float n3 = texture(noise, q * vec2(.20, .27) + (n1 - .5) * .85 - vec2(time * .006, time * .013)).g;
+    // Bright rivers run where the noise crosses its midpoint, soft at the edges.
+    float vein = 1. - smoothstep(0., .24, abs(n2 - .5));
+    vein *= vein;
     float low = dd / (rest + s.r);
-    float t = .27 + heat * .27 + (n1.r - .5) * .55 + vein * (.13 + heat * .15) + (n3 - .5) * .30;
-    t -= low * low * .30;
+    float t = .36 + heat * .24 + (n1.r - .5) * .50 + vein * (.13 + heat * .14) + (n3 - .5) * .16;
+    t -= low * low * .22;
     t += exp(-dd * 2.6) * (.10 + heat * .34) * (1. - crust * .7);
     float splash = depth < 0. ? 1. : 0.;
-    t = mix(t, clamp(g.g / max(g.r, .01), 0., 1.2) * .56 + .10 + (n3 - .5) * .5 + .22 * smoothstep(1.7, 1., g.r), splash * smoothstep(0., .25, g.r));
+    t = mix(t, clamp(g.g / max(g.r, .01), 0., 1.2) * .56 + .10 + (n3 - .5) * .3 + .22 * smoothstep(1.7, 1., g.r), splash * smoothstep(0., .25, g.r));
     c = ramp(t);
 
     // Crust: plates riding on the surface, shrinking into islands as it heats.
-    vec2 cu = q * vec2(.082, .19) + (n1 - .5) * .05;
+    vec2 cu = q * vec2(.082, .19) + (n1 - .5) * .09 + (n3 - .5) * .022;
     vec4 v = texture(noise, cu);
     float width = mix(.50, .018, smoothstep(.0, .72, crust)) + (n3 - .5) * .07;
     float thick = (.08 + crust * (.75 + n1.g * 1.05)) + (n2 - .5) * .4;
@@ -121,7 +163,7 @@ void main() {
     plate *= smoothstep(.02, .2, crust);
     // Drowned slabs sinking through the melt.
     vec4 v2 = texture(noise, q * vec2(.045, .10) + vec2(.37, .11 + time * .0025) + (n1 - .5) * .06);
-    float slab = smoothstep(.17, .23, v2.b) * step(.62, v2.a) * smoothstep(.7, 1.6, dd);
+    float slab = smoothstep(.12, .30, v2.b + (n3 - .5) * .25) * smoothstep(.50, .64, v2.r) * smoothstep(.7, 1.6, dd);
     float bump = texture(noise, cu * 4.7 + .013).r - texture(noise, cu * 4.7 - vec2(.004, .017)).r;
     vec3 rock = vec3(.034, .025, .026) * (.25 + n3 * 1.5) * (.7 + v.a * .7) + bump * vec3(.17, .085, .06);
     rock += vec3(.035, .040, .052) * smoothstep(.13, .0, dd);
@@ -143,7 +185,7 @@ void main() {
     // Skin of light along the surface line.
     c += ramp(.5 + heat * .55) * exp(-dd * 26.) * (.30 + heat * .7) * (1. - plate * .75) * (1. - splash);
     c *= 1. + flash * .35;
-    if (inside < 1.) c = mix(cavern(p, raw), c, inside);
+    c = mix(behind, c, inside);
   }
   o = vec4(c, 1);
 }`;

@@ -1,3 +1,4 @@
+import { Backdrop } from '../../engine/backdrop';
 import { BODY_VS, Floaters, wordShapes } from '../../engine/floaters';
 import {
   type GL, type Program, type Target, FULLSCREEN_VS, QuadBatch, bindTarget, bindTexture, createProgram,
@@ -12,7 +13,7 @@ import { LiquidSurface } from '../../engine/surface';
 import {
   type Frame, type Matter, type Motion, type Status, type World, type WorldDef, VIEW_HEIGHT,
 } from '../../engine/world';
-import { BODY_FS, EMBER_FS, EMBER_VS, SCENE_FS } from './shaders';
+import { BACK_FS, BODY_FS, EMBER_FS, EMBER_VS, SCENE_FS } from './shaders';
 
 const FONT = '"Dela Gothic One"';
 const WORD = 'LAVA';
@@ -42,6 +43,7 @@ class LavaWorld implements World {
   private flash = 0;
   private nextBubble = 0.6;
 
+  private back: Backdrop;
   private scene: Program;
   private body: Program;
   private ember: Program;
@@ -55,6 +57,7 @@ class LavaWorld implements World {
     this.surface = { tex: this.liquid.tex, rest: REST };
     this.floaters = new Floaters(gl, this.liquid, atlas, WORD.length, { letters: 0.4, rocks: 0.55 });
     this.splashes = new Splashes(gl, this.liquid);
+    this.back = new Backdrop(gl, BACK_FS);
     this.scene = createProgram(gl, FULLSCREEN_VS, SCENE_FS);
     this.body = createProgram(gl, BODY_VS, BODY_FS);
     this.ember = createProgram(gl, EMBER_VS, EMBER_FS);
@@ -310,7 +313,16 @@ class LavaWorld implements World {
 
     const goo = this.splashes.render(f);
 
-    // Cave and lava
+    const back = this.back.render(f, (p) => {
+      this.view(p, f);
+      bindTexture(gl, 1, this.noise.tex, p.u.noise);
+      gl.uniform1f(p.u.rest, REST);
+      gl.uniform1f(p.u.time, time);
+      gl.uniform1f(p.u.glow, glow);
+      gl.uniform1f(p.u.flash, this.flash);
+    });
+
+    // The pool
     bindTarget(gl, f.target);
     gl.disable(gl.BLEND);
     gl.useProgram(scene.handle);
@@ -318,6 +330,7 @@ class LavaWorld implements World {
     bindTexture(gl, 0, liquid.tex, scene.u.surf);
     bindTexture(gl, 1, this.noise.tex, scene.u.noise);
     bindTexture(gl, 2, goo, scene.u.goo);
+    bindTexture(gl, 3, back, scene.u.back);
     gl.uniform1f(scene.u.rest, REST);
     gl.uniform1f(scene.u.time, time);
     gl.uniform1f(scene.u.glow, glow);
@@ -401,6 +414,7 @@ class LavaWorld implements World {
     this.floaters.dispose();
     this.splashes.dispose();
     this.mix.dispose();
+    this.back.dispose();
     this.emberBatch.dispose();
     deleteTarget(gl, this.noise);
     gl.deleteTexture(this.atlas.tex);
