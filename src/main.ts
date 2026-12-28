@@ -51,6 +51,7 @@ async function start(gl: WebGL2RenderingContext): Promise<void> {
     viewWidth = (VIEW_HEIGHT * w) / h;
     unitsPerPixel = VIEW_HEIGHT / h;
     post.resize(canvas.width, canvas.height);
+    post.sharpen = quality.scale < Math.min(1.5, window.devicePixelRatio || 1);
     world?.resize(viewWidth);
   }
 

@@ -64,6 +64,18 @@ vec3 cavern(vec2 p, vec2 raw) {
   vec4 far = columns(raw + offset * .35, .62, 3., 5.2, .34);
   c = mix(c, far.rgb + c * .35, far.a);
   c += vec3(.8, .14, .03) * glow * smoke * exp(-up * .55) * .12;
+  // Lava pouring from cracks in the roof, and the light it throws on the rock around it.
+  for (int i = 0; i < 2; i++) {
+    float k = float(i), at = view.x * (k < .5 ? .135 : .845) - offset.x * .35;
+    if (abs(raw.x - at) > 2.2) continue;
+    float wander = (texture(noise, vec2(raw.y * .05, .3 + k * .4)).r - .5) * .5;
+    float dx = raw.x - at - wander, wide = .055 + .035 * k + texture(noise, vec2(.7 + k * .1, raw.y * .06 + time * .02)).g * .09;
+    c += vec3(1., .20, .035) * max(exp(-abs(dx) * 1.1) - .12, 0.) * .08 * (.7 + glow * .5);
+    if (abs(dx) > .4) continue;
+    float run = texture(noise, vec2(dx * .9 + k * .4, raw.y * .10 + time * .13)).r;
+    float stream = smoothstep(wide, wide * .35, abs(dx) + (run - .5) * .10);
+    c = mix(c, ramp(.26 + run * .66 + flash * .2) * .62, stream);
+  }
   vec4 near = columns(raw + offset * .7, 1.05, 41., 6.6, 1.);
   c = mix(c, near.rgb, near.a);
   return c + vec3(.9, .2, .05) * flash * exp(-up * .25) * .35;
@@ -126,6 +138,15 @@ void main() {
     c = mix(c, rock, plate * .96);
     vec3 sunk = ramp(.12 + heat * .20 + exp(-(v2.b - .17) * 14.) * .30 + (n3 - .5) * .22);
     c = mix(c, sunk, slab * .72 * (1. - plate));
+
+    if (depth <= 0.) {
+      // Flying drops: a dark skin forming on the cool side, the hot side still bright.
+      vec2 px2 = 1.5 / vec2(textureSize(goo, 0));
+      vec2 grad = vec2(texture(goo, uv + vec2(px2.x, 0)).r - texture(goo, uv - vec2(px2.x, 0)).r,
+        texture(goo, uv + vec2(0, px2.y)).r - texture(goo, uv - vec2(0, px2.y)).r);
+      float up = clamp(-grad.y * 1.5, -1., 1.);
+      c *= 1. - .42 * max(up, 0.) + .35 * max(-up, 0.);
+    }
 
     // Skin of light along the surface line.
     c += ramp(.5 + heat * .55) * exp(-dd * 26.) * (.30 + heat * .7) * (1. - plate * .75) * (1. - splash);

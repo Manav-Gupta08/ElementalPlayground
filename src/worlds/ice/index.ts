@@ -22,7 +22,9 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
 /** In this world the surface's free channels hold foam (a) and ice (b). */
 class IceWorld implements World {
-  readonly post = { bloom: 0.09, haze: 0, exposure: 1.12 };
+  readonly post = { bloom: 0.09, haze: 0, exposure: 1.02, rays: { x: 0.62, y: 0.46, strength: 0.16 }, saturation: 1.12, contrast: 1.35 };
+  /** 0..1, northern lights. They come out once the sea has frozen and stayed quiet. */
+  private aurora = 0;
   readonly surface: { tex: WebGLTexture; rest: number };
   private liquid: LiquidSurface;
   private floaters: Floaters;
@@ -94,6 +96,9 @@ class IceWorld implements World {
     this.quiet = motion.energy > 0.1 || this.blizzard > 0 ? 0 : this.quiet + dt;
 
     this.weather(dt, motion.energy);
+    const lights = this.ice > 0.8 && this.storm < 0.2 ? 1 : 0;
+    this.aurora += (lights - this.aurora) * dt * (lights ? 0.22 : 1.1);
+    this.post.rays.strength = 0.16 * (1 - this.storm);
     if (this.ice > 0.35 && motion.energy > 0.12) {
       this.stress += motion.energy * dt * 2.4;
       if (Math.random() < dt * 30 * this.stress) this.chip(rand(0, this.width), 1, 3);
@@ -362,6 +367,7 @@ class IceWorld implements World {
     bindTexture(gl, 2, goo, scene.u.goo);
     gl.uniform1f(scene.u.stress, Math.min(1, this.stress));
     gl.uniform1f(scene.u.flash, this.flash);
+    gl.uniform1f(scene.u.aurora, this.aurora);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 

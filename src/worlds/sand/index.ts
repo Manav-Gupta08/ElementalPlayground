@@ -22,7 +22,7 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
 /** In this world the bed's free channels hold looseness (a) and fresh sand (b). */
 class SandWorld implements World {
-  readonly post = { bloom: 0.07, haze: 0.8, mirage: 0.3, exposure: 0.92 };
+  readonly post = { bloom: 0.07, haze: 0.8, mirage: 0.3, exposure: 0.90, rays: { x: 0.27, y: 0.755, strength: 0.2 }, saturation: 1.08, contrast: 1.3 };
   readonly surface: { tex: WebGLTexture; rest: number };
   private bed: LiquidSurface;
   private floaters: Floaters;
@@ -108,6 +108,7 @@ class SandWorld implements World {
     this.time += dt;
     this.quiet = motion.energy > 0.08 ? 0 : this.quiet + dt;
     this.weather(dt, motion.energy);
+    this.post.rays.strength = 0.2 * (1 - this.storm * 0.9);
 
     // Shaking lets the grains slip past each other. Left alone they lock up again.
     const shaken = Math.min(1, motion.energy * 1.5);

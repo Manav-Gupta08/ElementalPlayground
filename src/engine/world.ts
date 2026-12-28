@@ -29,6 +29,12 @@ export interface PostSettings {
   /** Shimmer that's there even when the surface is calm, 0..1. */
   mirage?: number;
   exposure: number;
+  /** Shafts of light fanning out from a bright spot, in screen fractions (y up). */
+  rays?: { x: number; y: number; strength: number };
+  /** Above 1 for richer colour, below for paler. */
+  saturation?: number;
+  /** Above 1 deepens the darks and lifts the lights. */
+  contrast?: number;
 }
 
 export interface Status {

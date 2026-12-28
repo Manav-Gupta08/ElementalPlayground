@@ -9,7 +9,7 @@ vec3 sky(vec2 p, vec2 view, float rest, float storm) {
   float d = length(sun);
   vec3 c = mix(vec3(.92, .60, .33), vec3(.36, .47, .45), smoothstep(.2, 2.9, up));
   c = mix(c, vec3(.045, .185, .27), smoothstep(1.8, 6.2, up));
-  c += vec3(1., .62, .30) * exp(-d * .85) * .50;
+  c += vec3(1., .62, .30) * exp(-d * .85) * .50 + vec3(1.3, .85, .45) * exp(-d * 2.6) * .55;
   c += vec3(4., 3., 1.9) * smoothstep(.50, .46, d) * (1. - storm * .75);
   return mix(c, vec3(.52, .27, .115) * (1.05 - up * .055), storm * .86);
 }`;
@@ -75,6 +75,15 @@ vec3 above(vec2 raw) {
   vec3 c = sky(q, view, rest, storm);
   float wisp = texture(noise, vec2(q.x * .022 + time * .0015, q.y * .15)).r;
   c += vec3(.42, .30, .22) * smoothstep(.52, .80, wisp) * smoothstep(1.5, 4., q.y - rest) * .42 * (1. - storm);
+  // A pair of buzzards riding the warm air.
+  if (q.y > rest + 3. && q.y < rest + 5.2 && q.x > view.x * .5) for (int i = 0; i < 2; i++) {
+    float k = float(i), t = time * (.10 + k * .03) + k * 2.4;
+    vec2 b = q - vec2(view.x * (.66 + .10 * k) + cos(t) * 1.7, rest + 3.7 + k * .6 + sin(t) * .35);
+    float flap = .30 + .16 * sin(time * 3.1 + k * 2.) * smoothstep(.2, .9, sin(time * .37 + k * 3.));
+    float ax = abs(b.x);
+    float wing = abs(b.y - ax * flap * (1. - ax * 2.6)) - .030 * (1. - ax * 3.2);
+    c = mix(c, vec3(.10, .07, .06), smoothstep(.014, 0., wing) * step(ax, .30) * .8 * (1. - storm));
+  }
   float veil = 1. - storm * .82;
   vec4 m = mesas(raw - offset * .28);
   c = mix(c, m.rgb, m.a * veil);

@@ -23,7 +23,7 @@ precision highp float;
 in vec2 uv; out vec4 o;
 ${SCENE_HEADER}
 uniform sampler2D goo;
-uniform float stress, flash;
+uniform float stress, flash, aurora;
 ${SKY}
 float h1(float n) { return fract(sin(n * 78.233) * 43758.545); }
 
@@ -68,6 +68,19 @@ vec3 above(vec2 raw) {
   vec2 d = fract(s) - .5 - (vec2(h1(star * 91.), h1(star * 37.)) - .5) * .7;
   c += vec3(.8, .9, 1.) * step(.86, star) * smoothstep(.055, .0, length(d)) *
     smoothstep(2.6, 5.5, q.y - rest) * (.35 + .3 * sin(time * 1.4 + star * 80.)) * (1. - storm);
+  if (aurora > .01) {
+    // Two hanging curtains. Each folds sideways, with fine upright threads in it.
+    for (int k = 0; k < 2; k++) {
+      float z = float(k);
+      float fold = texture(noise, vec2(q.x * .020 + z * .37 + time * .0035, .21 + z * .4 + time * .002)).r;
+      float foot = rest + 2.0 + z * .9 + (fold - .5) * 5.5;
+      float hang = q.y - foot;
+      float thread = texture(noise, vec2(q.x * .19 + fold * 1.6 - time * .012, .6 + z * .2)).g;
+      float glow = smoothstep(-.10, .35, hang) * exp(-max(hang, 0.) * (.62 + thread * .7)) * smoothstep(.22, .72, thread);
+      glow *= .35 + .65 * smoothstep(.30, .62, texture(noise, vec2(q.x * .012 - time * .005, .87 + z * .3)).r);
+      c += mix(vec3(.06, .95, .50), vec3(.42, .16, .85), smoothstep(.3, 2.6, hang)) * glow * aurora * (1.05 - z * .35);
+    }
+  }
   float cloud = texture(noise, vec2(q.x * .030 + time * .0022, q.y * .10)).r;
   c += vec3(.55, .24, .24) * smoothstep(.48, .78, cloud) * exp(-abs(q.y - rest - 2.4) * .7) * .42 * (1. - storm);
   vec4 b = bergs(raw - offset * .55, 3.4, 5., 2.9, .62);
@@ -129,9 +142,17 @@ void main() {
   if (inside > 0.) {
     vec3 w;
     if (depth <= 0.) {
-      // Airborne water: clear in the middle, bright where it curves away.
-      float rim = smoothstep(2.1, 1., field);
-      w = mix(c, vec3(.06, .30, .38), .55) + vec3(.55, .72, .80) * rim * .62 + vec3(.30, .16, .10) * rim;
+      // Airborne water: a lens. It bends the sky behind it and catches the light on one side.
+      vec2 t = 1.5 / vec2(textureSize(goo, 0));
+      vec2 grad = vec2(texture(goo, uv + vec2(t.x, 0)).r - texture(goo, uv - vec2(t.x, 0)).r,
+        texture(goo, uv + vec2(0, t.y)).r - texture(goo, uv - vec2(0, t.y)).r);
+      float thin = smoothstep(2.0, 1., field);
+      vec3 n = normalize(vec3(-grad * 1.6, .55 + (1. - thin) * .6));
+      vec3 seen = sky(raw - n.xy * 2.6);
+      float glint = pow(max(dot(n, normalize(vec3(.35, .75, .55))), 0.), 22.);
+      float fres = pow(1. - n.z, 2.);
+      w = mix(seen * vec3(.55, .82, .90), vec3(.05, .27, .35), .34) + vec3(.42, .60, .72) * fres * .55 + vec3(1.5, 1.35, 1.2) * glint;
+      w += vec3(.55, .24, .14) * max(n.x, 0.) * .5 * (1. - storm);
     } else {
       float dd = depth;
       w = water(p, raw, dd, ice, s.b, slope);

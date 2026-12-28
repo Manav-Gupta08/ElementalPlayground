@@ -20,7 +20,7 @@ interface Bubble { x: number; age: number; span: number; size: number }
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
 class LavaWorld implements World {
-  readonly post = { bloom: 0.16, haze: 1, exposure: 1.05 };
+  readonly post = { bloom: 0.17, haze: 1, exposure: 1.08, saturation: 1.05, contrast: 1.25 };
   readonly surface: { tex: WebGLTexture; rest: number };
   private liquid: LiquidSurface;
   private floaters: Floaters;

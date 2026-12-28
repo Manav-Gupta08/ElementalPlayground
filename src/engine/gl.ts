@@ -83,15 +83,17 @@ function supportsHDR(gl: GL): boolean {
   return hdrSupported;
 }
 
-export function createTarget(gl: GL, w: number, h: number, wrap?: number): Target {
+/** @param compact half the memory, for blurred buffers where fine shades and alpha don't matter */
+export function createTarget(gl: GL, w: number, h: number, wrap?: number, compact = false): Target {
   const hdr = supportsHDR(gl);
+  const small = hdr && compact;
   w = Math.max(1, Math.round(w));
   h = Math.max(1, Math.round(h));
   const tex = gl.createTexture()!;
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.texImage2D(
-    gl.TEXTURE_2D, 0, hdr ? gl.RGBA16F : gl.RGBA8, w, h, 0,
-    gl.RGBA, hdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null,
+    gl.TEXTURE_2D, 0, small ? gl.R11F_G11F_B10F : hdr ? gl.RGBA16F : gl.RGBA8, w, h, 0,
+    small ? gl.RGB : gl.RGBA, hdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null,
   );
   setSampling(gl, gl.LINEAR, wrap ?? gl.CLAMP_TO_EDGE);
   const fbo = gl.createFramebuffer()!;
