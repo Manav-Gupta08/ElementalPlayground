@@ -26,7 +26,10 @@ float fbm(vec2 p, float per, float seed) {
 }
 void main() {
   const float C = 8.;
-  vec2 p = uv * C, n = floor(p), f = fract(p);
+  // Bent a little, so the edges wander the way cracks do instead of running straight.
+  vec2 bend = vec2(fbm(uv * 5., 5., 11.), fbm(uv * 5., 5., 17.)) - .5;
+  bend += (vec2(fbm(uv * 20., 20., 23.), fbm(uv * 20., 20., 29.)) - .5) * .28;
+  vec2 p = uv * C + bend * 1.5, n = floor(p), f = fract(p);
   vec2 mg, mr; float md = 8.;
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
     vec2 g = vec2(i, j), r = g + hash(n + g, C) - f;
