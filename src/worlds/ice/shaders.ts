@@ -1,7 +1,8 @@
 import { QUAD_CORNER } from '../../engine/gl';
+import { SURFACE_AT } from '../../engine/surface';
 
 const SCENE_HEADER = `
-uniform sampler2D surf, noise;
+uniform sampler2D surf, noise;${SURFACE_AT}
 uniform vec2 view, offset;
 uniform float rest, time, storm;`;
 
@@ -122,9 +123,9 @@ vec3 water(vec2 p, vec2 raw, float dd, float ice, float foam, float slope) {
 void main() {
   vec2 raw = uv * view, p = raw - offset;
   float tx = 1. / float(textureSize(surf, 0).x);
-  vec4 s = texture(surf, vec2(p.x / view.x, .5));
-  float l = texture(surf, vec2(p.x / view.x - tx, .5)).r;
-  float r = texture(surf, vec2(p.x / view.x + tx, .5)).r;
+  vec4 s = surfaceAt(p.x / view.x);
+  float l = surfaceAt(p.x / view.x - tx).r;
+  float r = surfaceAt(p.x / view.x + tx).r;
   float slope = (r - l) / (2. * tx * view.x);
   float depth = (rest + s.r - p.y) / sqrt(1. + slope * slope);
   float ice = s.a;
@@ -211,7 +212,7 @@ vec2 turn(vec2 v) { return vec2(v.x * rot.x - v.y * rot.y, v.x * rot.y + v.y * r
 vec2 unturn(vec2 v) { return vec2(v.x * rot.x + v.y * rot.y, -v.x * rot.y + v.y * rot.x); }
 void main() {
   float scale = info.x, frost = info.z;
-  vec4 s = texture(surf, vec2(world.x / view.x, .5));
+  vec4 s = surfaceAt(world.x / view.x);
   float over = world.y - rest - s.r;
   float wet = smoothstep(.03, -.03, over);
   // Water bends the outline a little.

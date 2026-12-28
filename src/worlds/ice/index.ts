@@ -9,12 +9,14 @@ import { P, P_STRIDE, Particles } from '../../engine/particles';
 import { type Atlas, buildAtlas } from '../../engine/shapes';
 import { Splashes } from '../../engine/splashes';
 import { LiquidSurface } from '../../engine/surface';
-import type { Frame, Matter, Motion, Status, World, WorldDef } from '../../engine/world';
+import {
+  type Frame, type Matter, type Motion, type Status, type World, type WorldDef, VIEW_HEIGHT,
+} from '../../engine/world';
 import { BIT, BIT_FS, BIT_VS, BODY_FS, FROST_FS, SCENE_FS } from './shaders';
 
 const FONT = '"Dela Gothic One"';
 const WORD = 'ICE';
-const REST = 4.3;
+const REST = 4.7;
 const GRAVITY = 24;
 /** Seconds of stillness before the first ice appears. */
 const PATIENCE = 2.5;
@@ -23,7 +25,7 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
 /** In this world the surface's free channels hold foam (a) and ice (b). */
 class IceWorld implements World {
-  readonly post = { bloom: 0.09, haze: 0, exposure: 1.02, rays: { x: 0.62, y: 0.46, strength: 0.16 }, saturation: 1.12, contrast: 1.35 };
+  readonly post = { bloom: 0.09, haze: 0, exposure: 1.02, rays: { x: 0.62, y: (REST + 0.7) / VIEW_HEIGHT, strength: 0.16 }, saturation: 1.12, contrast: 1.35 };
   /** 0..1, northern lights. They come out once the sea has frozen and stayed quiet. */
   private aurora = 0;
   readonly surface: { tex: WebGLTexture; rest: number };
@@ -93,7 +95,7 @@ class IceWorld implements World {
     this.mix.resize();
     this.floaters.resize(width);
     if (first) {
-      for (let i = 0; i < width * 7; i++) this.flake(rand(0, width), rand(REST, 10.5));
+      for (let i = 0; i < width * 7; i++) this.flake(rand(0, width), rand(REST, VIEW_HEIGHT));
     }
   }
 
@@ -304,7 +306,7 @@ class IceWorld implements World {
     if (Math.random() < dt * this.width * (0.95 + this.storm * 20)) {
       // Upwind side too, or the wind would leave a bare corner.
       const x = rand(0, this.width * (1 + this.storm * 0.9));
-      this.flake(x, x > this.width ? rand(REST, 10.4) : 10.4);
+      this.flake(x, x > this.width ? rand(REST, VIEW_HEIGHT) : VIEW_HEIGHT + 0.3);
       if (x > this.width) snow.data[(snow.count - 1) * P_STRIDE] = this.width + 0.3;
     }
     const d = snow.data;

@@ -1,5 +1,15 @@
 import { type GL, setSampling } from './gl';
 
+/** Reads the surface as a smooth curve (a cubic spline in two reads), so no corners show between columns. */
+export const SURFACE_AT = `
+vec4 surfaceAt(float u) {
+  float n = float(textureSize(surf, 0).x);
+  float x = u * n - .5, f = fract(x), i = x - f, e = 1. - f;
+  float w0 = e * e * e / 6., w1 = (4. - 6. * f * f + 3. * f * f * f) / 6., w3 = f * f * f / 6.;
+  float g0 = w0 + w1, g1 = 1. - g0;
+  return g0 * texture(surf, vec2((i - .5 + w1 / g0) / n, .5)) + g1 * texture(surf, vec2((i + 1.5 + w3 / g1) / n, .5));
+}`;
+
 /**
  * Liquid surface as a row of columns joined by pipes. Flow moves volume
  * between neighbours, so sloshing and wall run-up come out of the maths and
@@ -29,6 +39,7 @@ export class LiquidSurface {
   layer = Infinity;
   private flow = new Float32Array(0);
   private next = new Float32Array(0);
+  private eased = new Float32Array(0);
   private pixels = new Float32Array(0);
   readonly tex: WebGLTexture;
 
@@ -52,6 +63,7 @@ export class LiquidSurface {
     this.pressure = new Float32Array(n);
     this.flow = new Float32Array(n + 1);
     this.next = new Float32Array(n);
+    this.eased = new Float32Array(n);
     this.pixels = new Float32Array(n * 4);
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
@@ -196,7 +208,8 @@ export class LiquidSurface {
   }
 
   upload(): void {
-    const { n, h, shift, a, b, pixels, gl } = this;
+    const { n, h, a, b, pixels, gl } = this;
+    const shift = this.even();
     for (let i = 0, p = 0; i < n; i++) {
       pixels[p++] = h[i] - this.rest;
       pixels[p++] = shift[i];
@@ -205,6 +218,23 @@ export class LiquidSurface {
     }
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, n, 1, gl.RGBA, gl.FLOAT, pixels);
+  }
+
+  /** The sideways drift, evened out: sharp changes in it would smear textures into streaks. */
+  private even(): Float32Array {
+    const { n, shift, next } = this;
+    const reach = 9;
+    let from = shift;
+    for (const to of [next, this.eased]) {
+      let sum = from[0] * (reach + 1);
+      for (let i = 0; i < reach; i++) sum += from[Math.min(n - 1, i)];
+      for (let i = 0; i < n; i++) {
+        sum += from[Math.min(n - 1, i + reach)] - from[Math.max(0, i - reach - 1)];
+        to[i] = sum / (reach * 2 + 1);
+      }
+      from = to;
+    }
+    return this.eased;
   }
 
   dispose(): void {

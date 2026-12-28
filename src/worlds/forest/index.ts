@@ -9,7 +9,9 @@ import { bakeNoise } from '../../engine/noise';
 import { P, P_STRIDE, Particles } from '../../engine/particles';
 import { type Atlas, buildAtlas } from '../../engine/shapes';
 import { LiquidSurface } from '../../engine/surface';
-import type { Frame, Matter, Motion, Status, World, WorldDef } from '../../engine/world';
+import {
+  type Frame, type Matter, type Motion, type Status, type World, type WorldDef, VIEW_HEIGHT,
+} from '../../engine/world';
 import { Birds } from './birds';
 import {
   BIRD_FS, BIRD_VS, BODY_FS, FLY_FS, FLY_VS, FRINGE_FS, SCENE_FS, WOOD_FS,
@@ -17,7 +19,7 @@ import {
 
 const FONT = '"Dela Gothic One"';
 const WORD = 'FOREST';
-const REST = 3.7;
+const REST = 4.0;
 const GRAVITY = 24;
 /** Kinds of drifting light: a seed in the sun, or a firefly. */
 const MOTE = 0;
@@ -28,7 +30,7 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 /** In this world the ground's free channels hold looseness (a) and fallen leaves (b). */
 class ForestWorld implements World {
   readonly post = {
-    bloom: 0.13, haze: 0, exposure: 1.0, rays: { x: 0.66, y: 0.67, strength: 0.42 }, saturation: 1.1, contrast: 1.4,
+    bloom: 0.13, haze: 0, exposure: 1.0, rays: { x: 0.66, y: (REST + 3.3) / VIEW_HEIGHT, strength: 0.42 }, saturation: 1.1, contrast: 1.4,
   };
   readonly surface: { tex: WebGLTexture; rest: number };
   private ground: LiquidSurface;
@@ -157,7 +159,7 @@ class ForestWorld implements World {
 
     const { canopy, gale } = this;
     if (Math.random() < dt * width * canopy * (0.10 + energy * 5 + gale * 9)) {
-      this.drop(rand(-0.5, width + 0.5), rand(gale > 0.3 ? 5.5 : 8.4, 10.6));
+      this.drop(rand(-0.5, width + 0.5), rand(gale > 0.3 ? 6 : 9.4, VIEW_HEIGHT + 0.5));
     }
     this.leaves.step(dt, motion.ax, ground, bodies, this.wind, (x) => {
       const i = ground.index(x);

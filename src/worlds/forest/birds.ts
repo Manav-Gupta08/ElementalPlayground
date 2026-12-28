@@ -1,4 +1,5 @@
 import type { Body } from '../../engine/bodies';
+import { VIEW_HEIGHT } from '../../engine/world';
 
 type Mood = 'away' | 'coming' | 'perched' | 'fleeing';
 
@@ -106,7 +107,7 @@ export class Birds {
       }
       const left = Math.random() < 0.5;
       b.x = left ? -1 : W + 1;
-      b.y = rand(6.5, 9.5);
+      b.y = rand(7.5, 10.8);
       b.vx = left ? 4 : -4;
       b.vy = 0;
       b.mood = 'coming';
@@ -114,8 +115,8 @@ export class Birds {
     }
     if (b.mood === 'fleeing') {
       gx = b.face * (4.5 + b.seed * 2.5);
-      gy = b.y < 11 ? 3.2 : 0;
-      if (b.x < -1.2 || b.x > W + 1.2 || b.y > 11.2) {
+      gy = b.y < VIEW_HEIGHT + 0.8 ? 3.2 : 0;
+      if (b.x < -1.2 || b.x > W + 1.2 || b.y > VIEW_HEIGHT + 1) {
         b.mood = 'away';
         b.wait = rand(3, 9);
         return;

@@ -1,5 +1,9 @@
 import type { Shape } from './shapes';
 import type { LiquidSurface } from './surface';
+import { VIEW_HEIGHT } from './world';
+
+/** A soft lid, well above anything you can see. */
+const LID = VIEW_HEIGHT + 3;
 
 /** A rigid shape made of circles. Mass is normalised out, so sizes mix freely. */
 export interface Body {
@@ -320,7 +324,7 @@ export class BodySim {
   /** Walls, floor, a soft lid well above the view, and any ground that has built up. */
   private contain(b: Body): void {
     const { ground, liquid, width } = this;
-    if (b.x > b.reach && b.x < width - b.reach && b.y > b.reach && b.y < 13 - b.reach && !ground) return;
+    if (b.x > b.reach && b.x < width - b.reach && b.y > b.reach && b.y < LID - b.reach && !ground) return;
     const c = b.shape.circles;
     let left = 0, right = 0, low = 0, high = 0, sunk = 0, gx = 0, gy = 1;
     for (let i = 0, n = b.share.length; i < n; i++) {
@@ -337,8 +341,8 @@ export class BodySim {
       if (py < r) {
         low = Math.max(low, r - py);
         this.touch(b, null, 0, -1, px, py - r, 0.5);
-      } else if (py > 13 - r) {
-        high = Math.max(high, py + r - 13);
+      } else if (py > LID - r) {
+        high = Math.max(high, py + r - LID);
         this.touch(b, null, 0, 1, px, py + r, 0);
       }
       if (!ground) continue;
@@ -389,7 +393,7 @@ export class BodySim {
 
   move(x: number, y: number): void {
     this.toX = Math.max(0, Math.min(this.width, x));
-    this.toY = Math.max(0, Math.min(11, y));
+    this.toY = Math.max(0, Math.min(VIEW_HEIGHT + 1, y));
   }
 
   release(): void {

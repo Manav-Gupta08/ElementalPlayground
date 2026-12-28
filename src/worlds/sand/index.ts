@@ -8,12 +8,14 @@ import { bakeNoise } from '../../engine/noise';
 import { P, P_STRIDE, Particles } from '../../engine/particles';
 import { type Atlas, buildAtlas } from '../../engine/shapes';
 import { LiquidSurface } from '../../engine/surface';
-import type { Frame, Matter, Motion, Status, World, WorldDef } from '../../engine/world';
+import {
+  type Frame, type Matter, type Motion, type Status, type World, type WorldDef, VIEW_HEIGHT,
+} from '../../engine/world';
 import { BIT, BIT_FS, BIT_VS, BODY_FS, SCENE_FS, VEIL_FS } from './shaders';
 
 const FONT = '"Dela Gothic One"';
 const WORD = 'SAND';
-const REST = 4.2;
+const REST = 4.5;
 const GRAVITY = 24;
 /** Steepest slope still sand holds. About 32 degrees, as in real dunes. */
 const REPOSE = 0.62;
@@ -23,7 +25,7 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
 /** In this world the bed's free channels hold looseness (a) and fresh sand (b). */
 class SandWorld implements World {
-  readonly post = { bloom: 0.07, haze: 0.8, mirage: 0.3, exposure: 0.90, rays: { x: 0.27, y: 0.755, strength: 0.2 }, saturation: 1.08, contrast: 1.3 };
+  readonly post = { bloom: 0.07, haze: 0.8, mirage: 0.3, exposure: 0.90, rays: { x: 0.27, y: (REST + 3.7) / VIEW_HEIGHT, strength: 0.2 }, saturation: 1.08, contrast: 1.3 };
   readonly surface: { tex: WebGLTexture; rest: number };
   private bed: LiquidSurface;
   private floaters: Floaters;

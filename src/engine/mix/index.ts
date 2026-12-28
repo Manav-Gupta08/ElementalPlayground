@@ -4,7 +4,7 @@ import { Leaves } from '../leaves';
 import { P, P_STRIDE, Particles } from '../particles';
 import { GOO_VS, runOff } from '../splashes';
 import { type LiquidSurface, stretch } from '../surface';
-import type { Frame, Matter } from '../world';
+import { type Frame, type Matter, VIEW_HEIGHT } from '../world';
 import { AIR_FS, GOO_FS, GROUND_FS, PUFF, PUFF_FS, PUFF_VS } from './shaders';
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
@@ -129,7 +129,7 @@ export class Mix {
     this.empty = false;
     this.idle = 0;
     x = Math.max(0.3, Math.min(surface.width - 0.3, x));
-    y = Math.max(this.top(surface.index(x)) + 0.9, Math.min(9.7, y));
+    y = Math.max(this.top(surface.index(x)) + 0.9, Math.min(VIEW_HEIGHT - 0.3, y));
     // Smaller drops on a small screen, to match the letters.
     const k = Math.min(1, 0.5 + surface.width / 24);
     this.owed += dt * { lava: 44, water: 95, sand: 290, leaves: 26 }[kind];

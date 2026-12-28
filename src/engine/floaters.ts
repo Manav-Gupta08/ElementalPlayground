@@ -52,7 +52,7 @@ export class Floaters {
   resize(width: number): void {
     const word = this.atlas.shapes.slice(0, this.letters);
     const span = word.reduce((sum, s) => sum + s.hw * 2, 0);
-    const size = Math.min(3.7, (width * 0.8) / span);
+    const size = Math.min(3.7, (width * (width < 9 ? 0.8 : 0.72)) / span);
     if (this.bodies.length === 0) this.populate(width, size, span);
     else {
       this.bodies.forEach((b, i) =>

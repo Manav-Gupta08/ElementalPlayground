@@ -1,4 +1,5 @@
 import { QUAD_CORNER } from '../../engine/gl';
+import { SURFACE_AT } from '../../engine/surface';
 
 const COMMON = `
 float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
@@ -17,7 +18,7 @@ vec3 sky(vec2 p, vec2 view, float rest, float storm) {
 export const SCENE_FS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
-uniform sampler2D surf, noise;
+uniform sampler2D surf, noise;${SURFACE_AT}
 uniform vec2 view, offset;
 uniform float rest, time, storm, drift;
 ${COMMON}
@@ -109,9 +110,9 @@ vec2 shell(vec2 p, float r, float spin) {
 void main() {
   vec2 raw = uv * view, p = raw - offset;
   float tx = 1. / float(textureSize(surf, 0).x);
-  vec4 s = texture(surf, vec2(p.x / view.x, .5));
-  float l = texture(surf, vec2(p.x / view.x - tx, .5)).r;
-  float r = texture(surf, vec2(p.x / view.x + tx, .5)).r;
+  vec4 s = surfaceAt(p.x / view.x);
+  float l = surfaceAt(p.x / view.x - tx).r;
+  float r = surfaceAt(p.x / view.x + tx).r;
   float slope = (r - l) / (2. * tx * view.x);
   float dd = (rest + s.r - p.y) / sqrt(1. + slope * slope);
   float px = fwidth(p.y);
@@ -193,7 +194,7 @@ export const BODY_FS = `#version 300 es
 precision highp float;
 in vec2 q; in vec2 cellPos; in vec2 world;
 flat in vec4 info; flat in vec2 rot;
-uniform sampler2D atlas, surf, noise;
+uniform sampler2D atlas, surf, noise;${SURFACE_AT}
 uniform vec2 view, offset;
 uniform float rest, time, storm, cells;
 out vec4 o;
@@ -241,7 +242,7 @@ void main() {
   vec3 c = stone * (vec3(1.75, 1.32, .86) * sun * open + vec3(.24, .30, .33) * air + vec3(.20, .105, .05));
   c = mix(stone * vec3(.30, .19, .16) * (.8 + rough * .5), c, front);
 
-  float level = rest + texture(surf, vec2(world.x / view.x, .5)).r;
+  float level = rest + surfaceAt(world.x / view.x).r;
   float over = world.y - level;
   // Sand collects on ledges, and banks up at the foot.
   float ledge = smoothstep(.35, .85, face.y) * smoothstep(.014 + dust * .055 * (.5 + rough), .002, d) * front;

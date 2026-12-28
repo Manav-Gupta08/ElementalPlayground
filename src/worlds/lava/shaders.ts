@@ -1,10 +1,11 @@
 import { QUAD_CORNER } from '../../engine/gl';
+import { SURFACE_AT } from '../../engine/surface';
 import { RAMP } from '../../engine/ramp';
 
 export const SCENE_FS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
-uniform sampler2D surf, noise, goo;
+uniform sampler2D surf, noise, goo;${SURFACE_AT}
 uniform vec2 view, offset;
 uniform float rest, time, glow, flash;
 ${RAMP}
@@ -75,9 +76,9 @@ vec3 cavern(vec2 p, vec2 raw) {
 void main() {
   vec2 raw = uv * view, p = raw - offset;
   float tx = 1. / float(textureSize(surf, 0).x);
-  vec4 s = texture(surf, vec2(p.x / view.x, .5));
-  float l = texture(surf, vec2(p.x / view.x - tx, .5)).r;
-  float r = texture(surf, vec2(p.x / view.x + tx, .5)).r;
+  vec4 s = surfaceAt(p.x / view.x);
+  float l = surfaceAt(p.x / view.x - tx).r;
+  float r = surfaceAt(p.x / view.x + tx).r;
   float slope = (r - l) / (2. * tx * view.x);
   float depth = (rest + s.r - p.y) / sqrt(1. + slope * slope);
   // A cooled skin is lumpy; molten rock is smooth.
@@ -151,7 +152,7 @@ export const BODY_FS = `#version 300 es
 precision highp float;
 in vec2 q; in vec2 cellPos; in vec2 world;
 flat in vec4 info; flat in vec2 rot;
-uniform sampler2D atlas, surf, noise;
+uniform sampler2D atlas, surf, noise;${SURFACE_AT}
 uniform vec2 view; uniform float rest, glow, cells, flash;
 out vec4 o;
 ${RAMP}
@@ -188,8 +189,8 @@ void main() {
   vec2 tilt = -turn(grad) / (2. * E) * bevel + turn(relief) * 9. + (vec2(rough, tone) - .5) * .8;
   vec3 n = normalize(vec3(tilt, .85));
 
-  float level = rest + texture(surf, vec2(world.x / view.x, .5)).r;
-  vec4 s = texture(surf, vec2(world.x / view.x, .5));
+  float level = rest + surfaceAt(world.x / view.x).r;
+  vec4 s = surfaceAt(world.x / view.x);
   float above = world.y - level;
   float near = exp(-max(above, 0.) * .42);
   // Lit from below by the lava, from above by a trace of daylight.

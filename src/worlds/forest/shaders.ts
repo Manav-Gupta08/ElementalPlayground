@@ -1,7 +1,8 @@
 import { QUAD_CORNER } from '../../engine/gl';
+import { SURFACE_AT } from '../../engine/surface';
 
 const HEADER = `
-uniform sampler2D surf, noise;
+uniform sampler2D surf, noise;${SURFACE_AT}
 uniform vec2 view, offset;
 uniform float rest, time, dusk, gale, canopy;
 float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
@@ -139,9 +140,9 @@ ${HEADER}
 void main() {
   vec2 raw = uv * view, p = raw - offset;
   float tx = 1. / float(textureSize(surf, 0).x);
-  vec4 s = texture(surf, vec2(p.x / view.x, .5));
-  float l = texture(surf, vec2(p.x / view.x - tx, .5)).r;
-  float r = texture(surf, vec2(p.x / view.x + tx, .5)).r;
+  vec4 s = surfaceAt(p.x / view.x);
+  float l = surfaceAt(p.x / view.x - tx).r;
+  float r = surfaceAt(p.x / view.x + tx).r;
   float slope = (r - l) / (2. * tx * view.x);
   float dd = (rest + s.r - p.y) / sqrt(1. + slope * slope);
   float px = fwidth(p.y);
@@ -217,7 +218,7 @@ uniform float grown;
 void main() {
   vec2 raw = uv * view, p = raw - offset;
   float cx = p.x / view.x;
-  vec4 s = texture(surf, vec2(cx, .5));
+  vec4 s = surfaceAt(cx);
   float y = p.y - rest - s.r;
   if (y > .95 || y < -.16) discard;
   vec3 c = vec3(0); float a = 0.;
@@ -247,7 +248,7 @@ void main() {
     float size = clamp(grown * 1.5 - r2 * .5, 0., 1.) * (.12 + r * .13) * step(.56, h1(i * 1.3 + 8.));
     if (size < .02) continue;
     vec2 e = vec2(p.x - s.g * .9 - (i + .25 + r * .5) * mw, y);
-    float at = rest + texture(surf, vec2((p.x - e.x) / view.x, .5)).r;
+    float at = rest + surfaceAt((p.x - e.x) / view.x).r;
     e.y = p.y - at;
     float stem = smoothstep(.012, -.004, abs(e.x) - size * .20 - max(.05 - e.y, 0.) * .3) * step(-.1, e.y) * step(e.y, size * 1.15);
     vec2 h = (e - vec2(0, size * 1.02)) / size;
@@ -342,7 +343,7 @@ void main() {
   float green = clamp(ledge + spot * moss, 0., 1.) * smoothstep(.05, .35, moss) * front;
   c = mix(c, mix(vec3(.050, .095, .016), vec3(.27, .36, .055), tuft * tuft * 1.8) * (lit * .55 + .12), green);
 
-  float over = world.y - rest - texture(surf, vec2(world.x / view.x, .5)).r;
+  float over = world.y - rest - surfaceAt(world.x / view.x).r;
   c *= .55 + .45 * smoothstep(-.05, .55, over);
   float under = smoothstep(.02, -.02, over), dd = max(-over, 0.);
   c = mix(c, wood * mix(.42, .22, dusk) + bevel * .04, under);

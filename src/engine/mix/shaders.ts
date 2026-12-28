@@ -1,8 +1,9 @@
 import { QUAD_CORNER } from '../gl';
+import { SURFACE_AT } from '../surface';
 import { RAMP } from '../ramp';
 
 const HEADER = `
-uniform sampler2D surf, noise;
+uniform sampler2D surf, noise;${SURFACE_AT}
 uniform vec2 view, offset; uniform vec3 light;
 uniform float rest, time, sea;`;
 
@@ -29,7 +30,7 @@ void put(inout vec3 c, inout float a, vec3 with_, float k) { c = mix(c, with_, k
 void main() {
   vec2 p = uv * view - offset;
   float cx = p.x / view.x;
-  float level = rest + texture(surf, vec2(cx, .5)).r;
+  float level = rest + surfaceAt(cx).r;
   float base = sea > .5 ? 0. : level;
   float y = p.y - base;
   vec4 m = texture(layers, vec2(cx, .25));
@@ -164,7 +165,7 @@ void main() {
   vec2 t = 1.5 / vec2(textureSize(goo, 0));
   vec4 gx = texture(goo, uv + vec2(t.x, 0)) - texture(goo, uv - vec2(t.x, 0));
   vec4 gy = texture(goo, uv + vec2(0, t.y)) - texture(goo, uv - vec2(0, t.y));
-  float level = rest + texture(surf, vec2(p.x / view.x, .5)).r;
+  float level = rest + surfaceAt(p.x / view.x).r;
   float deep = sea * max(level - p.y, 0.);
   float e = fwidth(g.r) + .02, e2 = fwidth(g.b) + .02;
   float hot = smoothstep(.72 - e, .72 + e, g.r), cool = smoothstep(.72 - e2, .72 + e2, g.b) * (1. - hot);

@@ -1,7 +1,7 @@
 import type { GL, Target } from './gl';
 
-/** World space is always 10 units tall, y up, origin at the bottom-left. */
-export const VIEW_HEIGHT = 10;
+/** World space is always this many units tall, y up, origin at the bottom-left. */
+export const VIEW_HEIGHT = 11.4;
 
 /** What each world has to offer the others. */
 export type Matter = 'lava' | 'water' | 'sand' | 'leaves';

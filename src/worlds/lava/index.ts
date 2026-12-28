@@ -9,12 +9,14 @@ import { P, P_STRIDE, Particles } from '../../engine/particles';
 import { type Atlas, buildAtlas } from '../../engine/shapes';
 import { Splashes } from '../../engine/splashes';
 import { LiquidSurface } from '../../engine/surface';
-import type { Frame, Matter, Motion, Status, World, WorldDef } from '../../engine/world';
+import {
+  type Frame, type Matter, type Motion, type Status, type World, type WorldDef, VIEW_HEIGHT,
+} from '../../engine/world';
 import { BODY_FS, EMBER_FS, EMBER_VS, SCENE_FS } from './shaders';
 
 const FONT = '"Dela Gothic One"';
 const WORD = 'LAVA';
-const REST = 4.1;
+const REST = 4.5;
 const GRAVITY = 24;
 interface Bubble { x: number; age: number; span: number; size: number }
 
@@ -295,7 +297,7 @@ class LavaWorld implements World {
       d[o + P.x] = x + d[o + P.vx] * dt;
       d[o + P.y] = y + d[o + P.vy] * dt;
       d[o + P.life] -= dt;
-      if (d[o + P.life] <= 0 || d[o + P.y] > 11) embers.remove(i);
+      if (d[o + P.life] <= 0 || d[o + P.y] > VIEW_HEIGHT + 0.5) embers.remove(i);
     }
   }
 
