@@ -1,4 +1,5 @@
 import { QUAD_CORNER } from '../../engine/gl';
+import { SHADE_AT } from '../../engine/floaters';
 import { SURFACE_AT } from '../../engine/surface';
 
 const COMMON = `
@@ -71,13 +72,13 @@ vec4 mesas(vec2 p) {
   float below = top - (p.y - rest);
   if (below < -.02 || top <= .02) return vec4(0);
   // Gullies worn down the cliffs, lit from the left, across level beds of harder and softer rock.
-  vec2 gq = vec2(p.x * .23, p.y * .035);
+  vec2 gq = vec2(p.x * .23 + p.y * .028, p.y * .050 - p.x * .030);
   float gully = texture(noise, gq).r;
   float relief = (gully - texture(noise, gq - vec2(.012, 0.)).r) * 3.2 + (texture(noise, gq * 2.9).g - texture(noise, gq * 2.9 - vec2(.014, 0.)).g) * 1.5;
   float band = texture(noise, vec2(.4 + p.x * .004, p.y * .16)).r, thin = texture(noise, vec2(.7 + p.x * .006, p.y * .52)).g;
   float faceL = smoothstep(.30, -.28, f - .5);
-  vec3 c = mix(vec3(.21, .095, .085), vec3(.66, .30, .155), clamp(faceL * .75 + relief * .8, 0., 1.));
-  c *= .62 + smoothstep(.40, .56, band) * .42 + (thin - .3) * .75;
+  vec3 c = mix(vec3(.21, .095, .085), vec3(.66, .30, .155), clamp(faceL * .75 + relief * .45, 0., 1.));
+  c *= .62 + smoothstep(.40, .56, band) * .42 + (thin - .3) * .40;
   c = mix(c, vec3(.60, .31, .17), smoothstep(.9, .1, p.y - rest) * .45);
   return vec4(mix(c, sky(vec2(p.x, rest + .9), view, rest, storm), .36), smoothstep(-.01, .01, below) * step(.02, top));
 }
@@ -115,6 +116,7 @@ in vec2 uv; out vec4 o;
 uniform sampler2D surf, noise, back;${SURFACE_AT}
 uniform vec2 view, offset;
 uniform float rest, time, storm, drift;
+${SHADE_AT}
 ${COMMON}
 
 /** A coiled shell, long since turned to stone. */
@@ -136,7 +138,9 @@ void main() {
   float l = surfaceAt(p.x / view.x - tx).r;
   float r = surfaceAt(p.x / view.x + tx).r;
   float slope = (r - l) / (2. * tx * view.x);
-  float dd = (rest + s.r - p.y) / sqrt(1. + slope * slope);
+  float dd = rest + s.r - p.y;
+  // A steep face is nearer than what's straight up, but only close to it.
+  dd /= sqrt(1. + slope * slope * exp(-max(dd, 0.) * .9));
   float px = fwidth(p.y);
   // Loose grains blur the line while the surface is moving.
   float fuzz = (h2(floor(p * 58.)) - .5) * (.006 + s.b * .07);
@@ -207,6 +211,8 @@ void main() {
 
     // Sun from the left: slopes facing it glow, lee sides fall into shade.
     float sun = clamp(.62 + slope * .95, .18, 1.25);
+    // Letters shade the sand on their far side.
+    if (dd < 1.5) sun *= 1. - shadeAt(p + vec2(0, dd), vec2(-1.9, 1.35)) * .75 * (1. - storm);
     c = mix(c, c * sun * 1.18, exp(-dd * 1.6));
     c += vec3(.95, .62, .30) * exp(-dd * 24.) * max(sun - .35, 0.) * .55 * (1. - storm * .6);
     c = mix(c, c * vec3(.80, .66, .55), storm * .5);

@@ -308,6 +308,7 @@ class SandWorld implements World {
   render(f: Frame): void {
     const { gl, scene, body, bit, veil } = this;
     this.bed.upload();
+    const shade = this.floaters.shadow(f);
     const back = this.back.render(f, (p) => this.view(p, f));
 
     bindTarget(gl, f.target);
@@ -315,6 +316,7 @@ class SandWorld implements World {
     gl.useProgram(scene.handle);
     this.view(scene, f);
     bindTexture(gl, 2, back, scene.u.back);
+    bindTexture(gl, 3, shade, scene.u.shade);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
