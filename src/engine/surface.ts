@@ -21,6 +21,8 @@ export class LiquidSurface {
   /** Two free channels for the world to use (e.g. heat and crust). */
   a = new Float32Array(0);
   b = new Float32Array(0);
+  /** Solid ground under the liquid. Raise it with `raise`, so what's on top is pushed up. */
+  bed = new Float32Array(0);
   /** Pressure from floating bodies. Cleared every step. */
   pressure = new Float32Array(0);
   /** Only the top of a granular bed moves. Liquids move all the way down. */
@@ -39,12 +41,14 @@ export class LiquidSurface {
     this.n = Math.min(512, Math.max(40, Math.round(width / 0.1)));
     this.dx = width / this.n;
     const n = this.n;
-    this.h = new Float32Array(n).fill(this.rest);
+    // Stretch what's already there to the new width instead of starting over.
+    this.h = stretch(this.h, n, this.rest);
     this.vy = new Float32Array(n);
     this.vx = new Float32Array(n);
-    this.shift = new Float32Array(n);
-    this.a = new Float32Array(n).fill(a0);
-    this.b = new Float32Array(n).fill(b0);
+    this.shift = stretch(this.shift, n, 0);
+    this.a = stretch(this.a, n, a0);
+    this.b = stretch(this.b, n, b0);
+    this.bed = stretch(this.bed, n, 0);
     this.pressure = new Float32Array(n);
     this.flow = new Float32Array(n + 1);
     this.next = new Float32Array(n);
@@ -59,7 +63,7 @@ export class LiquidSurface {
   step(
     dt: number, ax: number, ay: number, damping: number, viscosity: number, friction?: Float32Array,
   ): void {
-    const { n, dx, h, flow, vx, vy, pressure, next, shift, layer } = this;
+    const { n, dx, h, bed, flow, vx, vy, pressure, next, shift, layer } = this;
     const g = Math.max(4, this.gravity - ay);
     // Substep so the fastest wave never crosses more than ~half a column.
     let deepest = 0;
@@ -73,7 +77,7 @@ export class LiquidSurface {
       for (let i = 1; i < n; i++) {
         const l = i - 1;
         const push = (g * (h[l] - h[i]) + pressure[l] - pressure[i]) / dx + ax;
-        const depth = Math.min(layer, (h[l] + h[i]) * 0.5);
+        const depth = Math.min(layer, Math.max(0, (h[l] + h[i]) * 0.5 - Math.max(bed[l], bed[i])));
         let f = (flow[i] + push * depth * s) * keep;
         if (friction) {
           const grip = (friction[l] + friction[i]) * 0.5 * g * depth * s;
@@ -92,10 +96,13 @@ export class LiquidSurface {
       // A column can't give away more than it holds.
       for (let i = 0; i < n; i++) {
         const out = (Math.max(0, flow[i + 1]) - Math.min(0, flow[i])) * s;
-        const have = Math.max(0, h[i] - 0.3) * dx;
+        const have = Math.max(0, h[i] - Math.max(0.3, bed[i] + 0.02)) * dx;
         next[i] = out > have ? have / out : 1;
       }
-      for (let i = 1; i < n; i++) flow[i] *= flow[i] > 0 ? next[i - 1] : next[i];
+      for (let i = 1; i < n; i++) {
+        const dry = (h[i - 1] + h[i]) * 0.5 <= Math.max(bed[i - 1], bed[i]);
+        flow[i] *= dry ? 0 : flow[i] > 0 ? next[i - 1] : next[i];
+      }
       for (let i = 0; i < n; i++) {
         const dv = (flow[i] - flow[i + 1]) / dx;
         h[i] += dv * s;
@@ -105,17 +112,34 @@ export class LiquidSurface {
 
     const relax = Math.exp(-0.25 * dt);
     for (let i = 0; i < n; i++) {
-      vx[i] = (flow[i] + flow[i + 1]) / (2 * Math.min(layer, h[i]));
+      vx[i] = (flow[i] + flow[i + 1]) / (2 * Math.min(layer, Math.max(0.25, h[i] - bed[i])));
       shift[i] = (shift[i] + vx[i] * dt) * relax;
       pressure[i] = 0;
     }
+    this.carry(this.a, dt);
+    this.carry(this.b, dt);
     this.soften();
+  }
+
+  /** Moves a channel along with the flow, so foam rides waves and heat drifts. */
+  private carry(c: Float32Array, dt: number): void {
+    const { n, vx } = this;
+    const k = dt / this.dx;
+    let prev = c[0];
+    for (let i = 0; i < n; i++) {
+      const cur = c[i];
+      const u = Math.max(-0.5, Math.min(0.5, vx[i] * k));
+      const ahead = i + 1 < n ? c[i + 1] : cur;
+      c[i] = u > 0 ? cur - u * (cur - prev) : cur - u * (ahead - cur);
+      prev = cur;
+    }
   }
 
   /** Rounds off single-column spikes without touching larger waves. */
   private soften(): void {
-    const { n, h } = this;
+    const { n, h, bed } = this;
     for (let i = 0; i < n - 1; i++) {
+      if (h[i] - bed[i] < 0.05 || h[i + 1] - bed[i + 1] < 0.05) continue;
       const d = h[i] - h[i + 1];
       const limit = this.dx * 3;
       if (Math.abs(d) > limit) {
@@ -135,6 +159,29 @@ export class LiquidSurface {
     const f = Math.min(this.n - 1.001, Math.max(0, x / this.dx - 0.5));
     const i = f | 0;
     return this.h[i] + (this.h[i + 1] - this.h[i]) * (f - i);
+  }
+
+  /** Grows (or lowers) the ground under one column, lifting whatever lies on it. */
+  raise(i: number, by: number): void {
+    this.bed[i] += by;
+    this.h[i] += by;
+  }
+
+  /** Adds (or takes) an area of liquid, spread over a few columns so it never spikes. */
+  exchange(x: number, area: number): void {
+    const { h, bed, dx, n } = this;
+    const mid = this.index(x);
+    const lo = Math.max(0, mid - 2);
+    const hi = Math.min(n - 1, mid + 2);
+    const each = area / dx / (hi - lo + 1);
+    for (let i = lo; i <= hi; i++) h[i] = Math.max(bed[i], h[i] + each);
+  }
+
+  /** Slope of the surface at a column, rise over run. */
+  slopeAt(i: number): number {
+    const l = i > 0 ? i - 1 : 0;
+    const r = i < this.n - 1 ? i + 1 : i;
+    return (this.h[r] - this.h[l]) / ((r - l) * this.dx);
   }
 
   /** Pushes liquid towards (positive) or away from (negative) a point. */
@@ -163,4 +210,16 @@ export class LiquidSurface {
   dispose(): void {
     this.gl.deleteTexture(this.tex);
   }
+}
+
+/** Resamples a row of columns to a new count, or fills a first one. */
+export function stretch(old: Float32Array, n: number, fill: number): Float32Array<ArrayBuffer> {
+  const out = new Float32Array(n).fill(fill);
+  if (old.length < 2) return out;
+  for (let i = 0; i < n; i++) {
+    const at = (i / (n - 1)) * (old.length - 1);
+    const l = Math.min(old.length - 2, at | 0);
+    out[i] = old[l] + (old[l + 1] - old[l]) * (at - l);
+  }
+  return out;
 }

@@ -50,7 +50,7 @@ class LavaWorld implements World {
     this.liquid = new LiquidSurface(gl, REST, GRAVITY);
     this.surface = { tex: this.liquid.tex, rest: REST };
     this.floaters = new Floaters(gl, this.liquid, atlas, WORD.length, { letters: 0.4, rocks: 0.55 });
-    this.splashes = new Splashes(gl);
+    this.splashes = new Splashes(gl, this.liquid);
     this.scene = createProgram(gl, FULLSCREEN_VS, SCENE_FS);
     this.body = createProgram(gl, BODY_VS, BODY_FS);
     this.ember = createProgram(gl, EMBER_VS, EMBER_FS);
@@ -89,7 +89,7 @@ class LavaWorld implements World {
     liquid.step(dt, motion.ax * 0.5, motion.ay * 0.6, 0.6 + this.crust * 1.5, 0.45 + this.crust * 0.2);
     this.warm(dt, motion.energy);
     this.splash(dt, motion.energy);
-    this.splashes.step(dt, motion.ax, 0.22, liquid, (col, r) => {
+    this.splashes.step(dt, motion.ax, 0.22, this.floaters.bodies, (col, r) => {
       liquid.a[col] = Math.min(1.1, liquid.a[col] + r * 0.6);
       liquid.b[col] *= 1 - Math.min(0.8, r * 5);
     });
@@ -159,7 +159,7 @@ class LavaWorld implements World {
     const y = liquid.heightAt(x);
     for (let i = 0; i < count; i++) {
       const s = rand(-1, 1);
-      this.splashes.drops.add(x + s * size * 0.6, y, s * power * 0.5, power * rand(0.6, 1.35), rand(0.04, 0.12), rand(0.8, 1), 6);
+      this.splashes.add(x + s * size * 0.6, y, s * power * 0.5, power * rand(0.6, 1.35), rand(0.04, 0.12), rand(0.8, 1));
     }
     for (let i = 0; i < count; i++) this.spark(x + rand(-size, size), y, rand(-1.5, 1.5), rand(1, power));
     liquid.impulse(x, size, -power * 0.12);
@@ -200,7 +200,7 @@ class LavaWorld implements World {
       if (Math.random() < dt * 62 * force) {
         const y = this.liquid.heightAt(x);
         const up = rand(7, 15.5) * (0.5 + force * 0.5);
-        this.splashes.drops.add(x + rand(-0.22, 0.22), y, rand(-2.6, 2.6), up, rand(0.07, 0.21), 1.1, 6);
+        this.splashes.add(x + rand(-0.22, 0.22), y, rand(-2.6, 2.6), up, rand(0.07, 0.21), 1.1);
       }
       if (Math.random() < dt * 60 * force) {
         this.spark(x + rand(-0.4, 0.4), this.liquid.heightAt(x), rand(-3, 3), rand(5, 13));
@@ -226,9 +226,9 @@ class LavaWorld implements World {
       if (up < 3.2) continue;
       const wall = i < 3 || i > n - 4 ? 2 : 1;
       if (Math.random() > Math.min(9, up - 3.2) * dt * dx * 7 * wall) continue;
-      this.splashes.drops.add(
+      this.splashes.add(
         (i + Math.random()) * dx, h[i], vx[i] * 0.8 + rand(-1.4, 1.4), Math.min(12, up * rand(0.6, 1.1)),
-        rand(0.04, 0.15), Math.min(1, 0.45 + a[i] * 0.6), 6,
+        rand(0.04, 0.15), Math.min(1, 0.45 + a[i] * 0.6),
       );
       if (Math.random() < 0.6) this.spark(i * dx, h[i], vx[i] + rand(-2, 2), up * rand(0.8, 1.4));
     }
@@ -236,7 +236,7 @@ class LavaWorld implements World {
       if (b.impact < 4.5 || Math.random() > dt * 45 * (0.4 + energy)) continue;
       const y = this.liquid.heightAt(b.impactX);
       const s = Math.random() < 0.5 ? -1 : 1;
-      this.splashes.drops.add(b.impactX + s * 0.2, y, s * rand(1, 4), b.impact * rand(0.4, 0.8), rand(0.05, 0.15), 0.9, 6);
+      this.splashes.add(b.impactX + s * 0.2, y, s * rand(1, 4), b.impact * rand(0.4, 0.8), rand(0.05, 0.15), 0.9);
       this.crack(b.impactX, b.scale * 0.35, 0.3);
     }
   }

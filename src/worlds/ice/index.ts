@@ -62,7 +62,7 @@ class IceWorld implements World {
     this.liquid = new LiquidSurface(gl, REST, GRAVITY);
     this.surface = { tex: this.liquid.tex, rest: REST };
     this.floaters = new Floaters(gl, this.liquid, atlas, WORD.length, { letters: 0.5, rocks: 0.62 });
-    this.splashes = new Splashes(gl);
+    this.splashes = new Splashes(gl, this.liquid);
     this.scene = createProgram(gl, FULLSCREEN_VS, SCENE_FS);
     this.body = createProgram(gl, BODY_VS, BODY_FS);
     this.bit = createProgram(gl, BIT_VS, BIT_FS);
@@ -118,7 +118,7 @@ class IceWorld implements World {
     liquid.step(dt, ax * 0.5, ay * 0.6, 0.3 + this.ice * this.ice * 7, 0.22 + this.ice * 0.5);
     this.freeze(dt);
     this.splash(dt, motion.energy);
-    this.splashes.step(dt, motion.ax + this.wind, 0, liquid, (col, r) => {
+    this.splashes.step(dt, motion.ax + this.wind, 0, this.floaters.bodies, (col, r) => {
       liquid.a[col] = Math.min(1, liquid.a[col] + r * 2.2);
       if (b[col] < 0.5) b[col] *= 1 - Math.min(0.5, r * 2);
       if (Math.random() < r * 3) this.bubble(col * dx, liquid.h[col] - rand(0.1, 0.5), rand(-0.3, 0.3), -1);
@@ -230,9 +230,9 @@ class IceWorld implements World {
       if (up < limit || b[i] > 0.6) continue;
       const wall = i < 3 || i > n - 4 ? 2 : 1;
       if (Math.random() > Math.min(9, up - limit) * dt * dx * 9 * wall) continue;
-      this.splashes.drops.add(
+      this.splashes.add(
         (i + Math.random()) * dx, h[i], vx[i] * 0.8 + rand(-1.4, 1.4), Math.min(12, up * rand(0.6, 1.15)),
-        rand(0.03, 0.12), 1, 6,
+        rand(0.03, 0.12), 1,
       );
       if (Math.random() < 0.35) this.bubble(i * dx, h[i] - rand(0.2, 0.9), rand(-0.6, 0.6), rand(-2, 0));
     }
@@ -241,7 +241,7 @@ class IceWorld implements World {
       const x = body.impactX;
       const y = liquid.heightAt(x);
       const s = Math.random() < 0.5 ? -1 : 1;
-      this.splashes.drops.add(x + s * 0.2, y, s * rand(1, 4), body.impact * rand(0.4, 0.85), rand(0.04, 0.13), 1, 6);
+      this.splashes.add(x + s * 0.2, y, s * rand(1, 4), body.impact * rand(0.4, 0.85), rand(0.04, 0.13), 1);
       this.bubble(x + rand(-0.4, 0.4), y - rand(0.3, 1.2), rand(-0.5, 0.5), -body.impact * 0.3);
       // Thrown hard enough, a letter goes straight through the sheet.
       if (liquid.b[liquid.index(x)] > 0.4) {
@@ -430,7 +430,7 @@ class IceWorld implements World {
     this.hole(x, 1);
     this.quiet = Math.min(this.quiet, PATIENCE - 1);
     for (let i = 0; i < 16; i++) {
-      this.splashes.drops.add(x + rand(-0.3, 0.3), y, rand(-3.2, 3.2), rand(3.5, 9), rand(0.03, 0.12), 1, 6);
+      this.splashes.add(x + rand(-0.3, 0.3), y, rand(-3.2, 3.2), rand(3.5, 9), rand(0.03, 0.12), 1);
     }
     for (let i = 0; i < 9; i++) this.bubble(x + rand(-0.4, 0.4), y - rand(0.3, 1.4), rand(-0.8, 0.8), -1.5);
     liquid.impulse(x, 0.5, 1.6);

@@ -24,6 +24,8 @@ export interface Body {
   /** 0..1, how much of it is under the surface. */
   wet: number;
   heat: number;
+  /** 0..1, how much liquid is still clinging to it. */
+  soak: number;
   seed: number;
   /** Circle centres in world space, refreshed every step. */
   points: Float32Array;
@@ -44,7 +46,7 @@ export function createBody(
   for (let i = 0; i < n; i++) share[i] /= area;
   const b: Body = {
     shape, x, y, angle: 0, vx: 0, vy: 0, spin: 0, scale: 1, mass: 1, inertia: 1, reach: 1,
-    density, keel, wet: 0, heat: 0, seed: Math.random(), points: new Float32Array(n * 2), share,
+    density, keel, wet: 0, heat: 0, soak: 0, seed: Math.random(), points: new Float32Array(n * 2), share,
     impact: 0, impactX: 0,
   };
   scaleBody(b, scale);
@@ -81,9 +83,28 @@ function place(b: Body): void {
   }
 }
 
+/** One touching point, kept for the length of a step. `b` is null for walls and ground. */
+interface Contact {
+  a: Body; b: Body | null;
+  nx: number; ny: number;
+  rax: number; ray: number; rbx: number; rby: number;
+  /** Speed to leave with, for things that hit hard enough to bounce. */
+  bounce: number;
+  friction: number;
+  mass: number; massT: number;
+  /** Push applied so far, along the contact and across it. */
+  jn: number; jt: number;
+}
+
+const ROUNDS = 6;
+
 export class BodySim {
   readonly bodies: Body[] = [];
   width = 0;
+  /** Height of solid ground per column, if there is any. Things rest on it. */
+  ground: Float32Array | null = null;
+  private contacts: Contact[] = [];
+  private touching = 0;
   private held: Body | null = null;
   private anchorX = 0;
   private anchorY = 0;
@@ -125,7 +146,9 @@ export class BodySim {
         const r = c[i * 3 + 2] * b.scale;
         const depth = liquid.heightAt(px) - (py - r);
         if (depth <= 0) continue;
-        const under = Math.min(1, depth / (2 * r));
+        // How much of a circle is under a line across it, near enough.
+        const u = Math.min(1, depth / (2 * r));
+        const under = u * u * (3 - 2 * u);
         const share = b.share[i] * under;
         const col = liquid.index(px);
         const rx = px - b.x;
@@ -133,8 +156,11 @@ export class BodySim {
         // Liquid moves with the surface near the top and not at all at the bottom.
         const relX = liquid.vx[col] - (b.vx - b.spin * ry);
         const relY = liquid.vy[col] * Math.min(1, Math.max(0, py / liquid.h[col])) - (b.vy + b.spin * rx);
-        const k = drag + grip[col];
-        const ix = relX * k * share;
+        // Slow things feel thickness; fast ones have to shove liquid out of the way.
+        const k = drag + grip[col] + Math.min(6, Math.hypot(relX, relY) * 0.22);
+        // Buoyancy points away from the surface, so things slide down the face of a wave.
+        const slope = Math.max(-0.8, Math.min(0.8, liquid.slopeAt(col)));
+        const ix = relX * k * share - (lift / b.density) * share * slope * 0.6;
         const iy = relY * k * share + (lift / b.density) * share;
         fx += ix;
         fy += iy;
@@ -168,6 +194,16 @@ export class BodySim {
       }
     }
 
+    this.touching = 0;
+    for (let i = 0; i < bodies.length; i++) {
+      for (let j = i + 1; j < bodies.length; j++) this.collide(bodies[i], bodies[j]);
+      this.contain(bodies[i]);
+    }
+    // Every contact affects the others, so go round a few times until they agree.
+    for (let k = 0; k < ROUNDS && this.touching > 0; k++) {
+      for (let i = 0; i < this.touching; i++) solve(this.contacts[i]);
+    }
+
     for (const b of bodies) {
       const speed = Math.hypot(b.vx, b.vy);
       if (speed > 34) {
@@ -179,10 +215,6 @@ export class BodySim {
       b.y += b.vy * dt;
       b.angle += b.spin * dt;
       place(b);
-    }
-    for (let i = 0; i < bodies.length; i++) {
-      for (let j = i + 1; j < bodies.length; j++) this.collide(bodies[i], bodies[j]);
-      this.contain(bodies[i]);
     }
   }
 
@@ -205,14 +237,45 @@ export class BodySim {
     b.spin += (((rx * fy - ry * fx) / b.inertia) * 0.35 - b.spin * 5) * dt;
   }
 
+  private touch(a: Body, b: Body | null, nx: number, ny: number, hx: number, hy: number, friction: number): void {
+    if (this.touching >= 160) return;
+    const c = this.contacts[this.touching] ??= {
+      a, b, nx, ny, rax: 0, ray: 0, rbx: 0, rby: 0, bounce: 0, friction, mass: 0, massT: 0, jn: 0, jt: 0,
+    };
+    this.touching++;
+    c.a = a;
+    c.b = b;
+    c.nx = nx;
+    c.ny = ny;
+    c.rax = hx - a.x;
+    c.ray = hy - a.y;
+    c.rbx = b ? hx - b.x : 0;
+    c.rby = b ? hy - b.y : 0;
+    c.friction = friction;
+    c.jn = c.jt = 0;
+    const ta = c.rax * ny - c.ray * nx;
+    const tb = c.rbx * ny - c.rby * nx;
+    const sa = c.rax * nx + c.ray * ny;
+    const sb = c.rbx * nx + c.rby * ny;
+    const ima = 1 / a.mass;
+    const imb = b ? 1 / b.mass : 0;
+    c.mass = 1 / (ima + imb + (ta * ta * ima) / a.inertia + (b ? (tb * tb * imb) / b.inertia : 0));
+    c.massT = 1 / (ima + imb + (sa * sa * ima) / a.inertia + (b ? (sb * sb * imb) / b.inertia : 0));
+    const vx = (b ? b.vx - b.spin * c.rby : 0) - a.vx + a.spin * c.ray;
+    const vy = (b ? b.vy + b.spin * c.rbx : 0) - a.vy - a.spin * c.rax;
+    const vn = vx * nx + vy * ny;
+    c.bounce = vn < -1.5 ? -vn * 0.25 : 0;
+  }
+
   private collide(a: Body, b: Body): void {
     const gap = a.reach + b.reach;
     if (Math.abs(a.x - b.x) > gap || Math.abs(a.y - b.y) > gap) return;
     const ca = a.shape.circles;
     const cb = b.shape.circles;
-    // Only the deepest contact pushes, which keeps stacks calm.
-    let depth = 0;
-    let nx = 0, ny = 0, hx = 0, hy = 0;
+    // The deepest contact, and the deepest one well away from it: two points stop a stack rocking.
+    let depth = 0, nx = 0, ny = 0, hx = 0, hy = 0;
+    let depth2 = 0, nx2 = 0, ny2 = 0, hx2 = 0, hy2 = 0;
+    const apart = (Math.min(a.reach, b.reach) * 0.4) ** 2;
     for (let i = 0, n = a.share.length; i < n; i++) {
       const ax = a.points[i * 2];
       const ay = a.points[i * 2 + 1];
@@ -225,74 +288,75 @@ export class BodySim {
         const d2 = dx * dx + dy * dy;
         if (d2 >= r * r) continue;
         const d = Math.sqrt(d2) || 1e-4;
-        if (r - d > depth) {
-          depth = r - d;
-          nx = dx / d;
-          ny = dy / d;
-          hx = ax + nx * ra;
-          hy = ay + ny * ra;
+        const deep = r - d;
+        const x = ax + (dx / d) * ra;
+        const y = ay + (dy / d) * ra;
+        if (deep > depth) {
+          if ((x - hx) ** 2 + (y - hy) ** 2 > apart) {
+            depth2 = depth; nx2 = nx; ny2 = ny; hx2 = hx; hy2 = hy;
+          }
+          depth = deep; nx = dx / d; ny = dy / d; hx = x; hy = y;
+        } else if (deep > depth2 && (x - hx) ** 2 + (y - hy) ** 2 > apart) {
+          depth2 = deep; nx2 = dx / d; ny2 = dy / d; hx2 = x; hy2 = y;
         }
       }
     }
     if (depth <= 0) return;
     const ima = 1 / a.mass;
     const imb = 1 / b.mass;
-    const fix = (Math.min(depth, 0.25) * 0.35) / (ima + imb);
+    const fix = (Math.min(Math.max(0, depth - 0.004), 0.25) * 0.35) / (ima + imb);
     a.x -= nx * fix * ima;
     a.y -= ny * fix * ima;
     b.x += nx * fix * imb;
     b.y += ny * fix * imb;
-
-    const rax = hx - a.x, ray = hy - a.y;
-    const rbx = hx - b.x, rby = hy - b.y;
-    const vx = b.vx - b.spin * rby - a.vx + a.spin * ray;
-    const vy = b.vy + b.spin * rbx - a.vy - a.spin * rax;
-    const vn = vx * nx + vy * ny;
-    if (vn < 0) {
-      const ta = rax * ny - ray * nx;
-      const tb = rbx * ny - rby * nx;
-      const bounce = vn < -1.5 ? 1.25 : 1;
-      const j = (-bounce * vn) /
-        (ima + imb + (ta * ta * ima) / a.inertia + (tb * tb * imb) / b.inertia);
-      this.hit(a, -j * nx, -j * ny, rax, ray);
-      this.hit(b, j * nx, j * ny, rbx, rby);
-      const vt = -vx * ny + vy * nx;
-      const f = Math.max(-j * 0.3, Math.min(j * 0.3, (-vt * 0.5) / (ima + imb)));
-      this.hit(a, f * ny, -f * nx, rax, ray);
-      this.hit(b, -f * ny, f * nx, rbx, rby);
-    }
+    this.touch(a, b, nx, ny, hx, hy, 0.35);
+    if (depth2 > 0 && (hx - hx2) ** 2 + (hy - hy2) ** 2 > apart) this.touch(a, b, nx2, ny2, hx2, hy2, 0.35);
   }
 
-  private hit(b: Body, jx: number, jy: number, rx: number, ry: number): void {
-    b.vx += jx / b.mass;
-    b.vy += jy / b.mass;
-    b.spin += (rx * jy - ry * jx) / (b.mass * b.inertia);
-  }
-
-  /** Walls, floor, and a soft lid well above the view. */
+  /** Walls, floor, a soft lid well above the view, and any ground that has built up. */
   private contain(b: Body): void {
+    const { ground, liquid, width } = this;
+    if (b.x > b.reach && b.x < width - b.reach && b.y > b.reach && b.y < 13 - b.reach && !ground) return;
     const c = b.shape.circles;
+    let left = 0, right = 0, low = 0, high = 0, sunk = 0, gx = 0, gy = 1;
     for (let i = 0, n = b.share.length; i < n; i++) {
       const px = b.points[i * 2];
       const py = b.points[i * 2 + 1];
       const r = c[i * 3 + 2] * b.scale;
-      if (px < r) this.wall(b, 1, 0, r - px, px, py);
-      else if (px > this.width - r) this.wall(b, -1, 0, px - this.width + r, px, py);
-      if (py < r) this.wall(b, 0, 1, r - py, px, py);
-      else if (py > 13 - r) this.wall(b, 0, -1, py - 13 + r, px, py);
+      if (px < r) {
+        left = Math.max(left, r - px);
+        this.touch(b, null, -1, 0, px - r, py, 0.3);
+      } else if (px > width - r) {
+        right = Math.max(right, px + r - width);
+        this.touch(b, null, 1, 0, px + r, py, 0.3);
+      }
+      if (py < r) {
+        low = Math.max(low, r - py);
+        this.touch(b, null, 0, -1, px, py - r, 0.5);
+      } else if (py > 13 - r) {
+        high = Math.max(high, py + r - 13);
+        this.touch(b, null, 0, 1, px, py + r, 0);
+      }
+      if (!ground) continue;
+      const col = liquid.index(px);
+      if (ground[col] <= 0 || py - r > ground[col] + r) continue;
+      const slope = (ground[Math.min(liquid.n - 1, col + 2)] - ground[Math.max(0, col - 2)]) / (4 * liquid.dx);
+      const len = Math.sqrt(1 + slope * slope);
+      const deep = r - (py - ground[col]) / len;
+      if (deep <= 0) continue;
+      const nx = -slope / len;
+      const ny = 1 / len;
+      this.touch(b, null, -nx, -ny, px - nx * r, py - ny * r, 0.6);
+      if (deep > sunk) {
+        sunk = deep;
+        gx = nx;
+        gy = ny;
+      }
     }
-  }
-
-  private wall(b: Body, nx: number, ny: number, depth: number, px: number, py: number): void {
-    b.x += nx * depth * 0.4;
-    b.y += ny * depth * 0.4;
-    const rx = px - b.x;
-    const ry = py - b.y;
-    const vn = (b.vx - b.spin * ry) * nx + (b.vy + b.spin * rx) * ny;
-    if (vn >= 0) return;
-    const t = rx * ny - ry * nx;
-    const j = (-1.25 * vn * b.mass) / (1 + (t * t) / b.inertia);
-    this.hit(b, j * nx, j * ny, rx, ry);
+    // Ground can rise under something, so ease it out rather than fire it off.
+    const ease = Math.min(0.02, sunk * 0.25);
+    b.x += (left - right) * 0.4 + gx * ease;
+    b.y += (low - high) * 0.4 + gy * ease;
   }
 
   grab(x: number, y: number, slop: number): boolean {
@@ -327,4 +391,31 @@ export class BodySim {
   release(): void {
     this.held = null;
   }
+}
+
+function hit(b: Body, jx: number, jy: number, rx: number, ry: number): void {
+  b.vx += jx / b.mass;
+  b.vy += jy / b.mass;
+  b.spin += (rx * jy - ry * jx) / (b.mass * b.inertia);
+}
+
+/** Stops two things moving into each other, then lets friction resist sliding. */
+function solve(c: Contact): void {
+  const { a, b, nx, ny } = c;
+  let vx = (b ? b.vx - b.spin * c.rby : 0) - a.vx + a.spin * c.ray;
+  let vy = (b ? b.vy + b.spin * c.rbx : 0) - a.vy - a.spin * c.rax;
+  const jn = Math.max(0, c.jn + (c.bounce - vx * nx - vy * ny) * c.mass);
+  const dn = jn - c.jn;
+  c.jn = jn;
+  hit(a, -dn * nx, -dn * ny, c.rax, c.ray);
+  if (b) hit(b, dn * nx, dn * ny, c.rbx, c.rby);
+
+  vx = (b ? b.vx - b.spin * c.rby : 0) - a.vx + a.spin * c.ray;
+  vy = (b ? b.vy + b.spin * c.rbx : 0) - a.vy - a.spin * c.rax;
+  const most = c.friction * c.jn;
+  const jt = Math.max(-most, Math.min(most, c.jt - (vy * nx - vx * ny) * c.massT));
+  const dt = jt - c.jt;
+  c.jt = jt;
+  hit(a, dt * ny, -dt * nx, c.rax, c.ray);
+  if (b) hit(b, -dt * ny, dt * nx, c.rbx, c.rby);
 }
