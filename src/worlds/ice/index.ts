@@ -125,7 +125,7 @@ class IceWorld implements World {
 
     const open = 1 - this.ice * 0.95;
     // Shaking doesn't move the sea evenly: some places heave more than others.
-    const shove = motion.ax * 0.42 * open;
+    const shove = motion.ax * 0.85 * open;
     const swell = (1.2 + this.storm * 5) * open;
     for (let i = 0; i < n; i++) {
       const x = i * dx;
@@ -141,7 +141,7 @@ class IceWorld implements World {
     this.mix.step(dt, motion.ax, motion.energy);
     this.floaters.sim.ground = this.mix.footing;
     this.floaters.sim.step(dt, ax * 0.55, ay * 0.7, 2, grip);
-    liquid.step(dt, ax * 0.75, ay * 0.6, 0.3 + this.ice * this.ice * 7, 0.22 + this.ice * 0.5);
+    liquid.step(dt, ax * 1.05, ay * 0.6, 0.3 + this.ice * this.ice * 7, 0.22 + this.ice * 0.5);
     this.freeze(dt);
     this.splash(dt, motion.energy);
     this.splashes.step(dt, motion.ax + this.wind, 0, this.floaters.bodies, (col, r) => {

@@ -307,7 +307,7 @@ export class LiquidSurface {
 /** How far water has to move together. Waves shorter than this lag behind long ones, as on a real sea. */
 const SWELL = 0.85;
 /** Steepest face a wave can hold before it breaks. */
-const STEEPEST = 1.05;
+const STEEPEST = 1.25;
 
 /** Resamples a row of columns to a new count, or fills a first one. */
 export function stretch(old: Float32Array, n: number, fill: number): Float32Array<ArrayBuffer> {
