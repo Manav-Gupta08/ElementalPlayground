@@ -1,3 +1,4 @@
+import { Backdrop } from '../../engine/backdrop';
 import { BODY_VS, Floaters, wordShapes } from '../../engine/floaters';
 import {
   type GL, type Program, type Target, FULLSCREEN_VS, QuadBatch, bindTarget, bindTexture, createProgram,
@@ -12,7 +13,7 @@ import { LiquidSurface } from '../../engine/surface';
 import {
   type Frame, type Matter, type Motion, type Status, type World, type WorldDef, VIEW_HEIGHT,
 } from '../../engine/world';
-import { BIT, BIT_FS, BIT_VS, BODY_FS, FROST_FS, SCENE_FS } from './shaders';
+import { BACK_FS, BIT, BIT_FS, BIT_VS, BODY_FS, FROST_FS, SCENE_FS } from './shaders';
 
 const FONT = '"Dela Gothic One"';
 const WORD = 'ICE';
@@ -55,6 +56,7 @@ class IceWorld implements World {
   private frost = 0;
   private chill = 0.15;
 
+  private back: Backdrop;
   private scene: Program;
   private body: Program;
   private bit: Program;
@@ -69,6 +71,7 @@ class IceWorld implements World {
     this.surface = { tex: this.liquid.tex, rest: REST };
     this.floaters = new Floaters(gl, this.liquid, atlas, WORD.length, { letters: 0.5, rocks: 0.62 });
     this.splashes = new Splashes(gl, this.liquid);
+    this.back = new Backdrop(gl, BACK_FS);
     this.scene = createProgram(gl, FULLSCREEN_VS, SCENE_FS);
     this.body = createProgram(gl, BODY_VS, BODY_FS);
     this.bit = createProgram(gl, BIT_VS, BIT_FS);
@@ -390,6 +393,10 @@ class IceWorld implements World {
     const { gl, liquid, scene, body, bit, glass } = this;
     liquid.upload();
     const goo = this.splashes.render(f);
+    const back = this.back.render(f, (p) => {
+      this.view(p, f);
+      gl.uniform1f(p.u.aurora, this.aurora);
+    });
 
     bindTarget(gl, f.target);
     gl.disable(gl.BLEND);
@@ -398,7 +405,7 @@ class IceWorld implements World {
     bindTexture(gl, 2, goo, scene.u.goo);
     gl.uniform1f(scene.u.stress, Math.min(1, this.stress));
     gl.uniform1f(scene.u.flash, this.flash);
-    gl.uniform1f(scene.u.aurora, this.aurora);
+    bindTexture(gl, 3, back, scene.u.back);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -504,6 +511,7 @@ class IceWorld implements World {
     this.floaters.dispose();
     this.splashes.dispose();
     this.mix.dispose();
+    this.back.dispose();
     this.bits.dispose();
     deleteTarget(gl, this.noise);
     gl.deleteTexture(this.atlas.tex);

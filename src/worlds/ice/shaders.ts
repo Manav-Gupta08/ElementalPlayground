@@ -19,45 +19,48 @@ vec3 sky(vec2 p) {
   return mix(c, white, storm * .78);
 }`;
 
-export const SCENE_FS = `#version 300 es
+/** How far above the waterline the horizon sits: we look slightly down on the sea. */
+const HORIZON = `
+const float HORIZON = .66;`;
+
+/** Sky, stars, lights and icebergs. */
+export const BACK_FS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
 ${SCENE_HEADER}
-uniform sampler2D goo;
-uniform float stress, flash, aurora;
+uniform float aurora;
 ${SKY}
 float h1(float n) { return fract(sin(n * 78.233) * 43758.545); }
 
-/** Jagged ridge line: straight runs between random peaks, twice over. */
-vec2 ridge(float x, float w, float seed) {
-  float a = x / w, i = floor(a), f = a - i;
-  float l = h1(i + seed), r = h1(i + 1. + seed);
-  float b = a * 3.3 + 7., k = floor(b), g = b - k;
-  float l2 = h1(k + seed * 2.), r2 = h1(k + 1. + seed * 2.);
-  return vec2(mix(l, r, f) + (mix(l2, r2, g) - .5) * .26, (r - l) + (r2 - l2) * .7);
-}
-
-/** One range of icebergs. They carry on, larger, under the water. */
+/** One range of snowy mountains, fading into the air with distance. */
 vec4 bergs(vec2 p, float w, float seed, float tall, float far) {
-  vec2 r = ridge(p.x, w, seed);
+  // Broad peaks, broken up by finer and finer crags.
+  float a = p.x / w, i = floor(a), f = a - i;
+  float peak = mix(h1(i + seed), h1(i + 1. + seed), f * f * (3. - 2. * f));
+  float crag = texture(noise, vec2(p.x * .045, seed * .13)).r - .5;
+  float jag = texture(noise, vec2(p.x * .16, seed * .29)).g - .5;
   // Leave a gap in the middle for the sun.
   float gap = smoothstep(.02, .42, abs(p.x / view.x - .60));
-  float top = tall * (r.x * r.x * 1.15 - .18) * gap;
+  float top = tall * (peak * peak * .85 + crag * 1.05 + jag * .34 + .04) * gap;
   float y = p.y - rest;
-  float cover = smoothstep(-.012, .012, top - y) * step(.02, top);
+  float cover = smoothstep(-.02, .02, top - y) * smoothstep(.0, .08, top);
+  if (cover <= 0.) return vec4(0);
   float below = max(top - y, 0.);
-  float n = texture(noise, vec2(p.x * .11 + p.y * .05, p.y * .21) + seed).r;
-  // Slanted facets: which way each one leans decides what light it catches.
-  vec2 fp = vec2(p.x * .040 + p.y * .022, p.y * .050 - p.x * .012) + seed * .37;
-  vec2 facet = vec2(texture(noise, fp).b, texture(noise, fp - vec2(.010, .004)).b);
-  float lean = smoothstep(-.05, .05, facet.x - facet.y + (n - .5) * .05);
-  float sunward = p.x / view.x < .6 ? 1. : 0.;
-  vec3 c = mix(vec3(.050, .095, .20), vec3(.17, .235, .37), mix(1. - lean, lean, sunward));
-  c *= .70 + n * .6;
-  // The sun is behind them, so the edges catch it and the faces don't.
-  c += vec3(.95, .42, .30) * exp(-below * 6.) * .42;
-  c += vec3(.55, .22, .20) * exp(-y * 1.1) * .22;
-  return vec4(mix(c, sky(vec2(p.x, rest + .7)), far), cover);
+  // Ridges run down and outward from the peaks. Which way they lean decides the light they catch.
+  vec2 fp = vec2(p.x * .085 + below * .035, p.y * .060 - p.x * .02) + seed * .37;
+  float toSun = p.x / view.x < .6 ? 1. : -1.;
+  vec2 dl = vec2(.012 * toSun, .007);
+  float h = texture(noise, fp).r, h2 = texture(noise, fp * 2.7 + .3).g;
+  float lit = (h - texture(noise, fp + dl).r) * 7. + (h2 - texture(noise, fp * 2.7 + .3 + dl).g) * 2.6;
+  lit = smoothstep(-.55, .65, lit);
+  vec3 snow = mix(vec3(.085, .140, .27), vec3(.36, .33, .43), lit);
+  // Bare rock where it's too steep for snow to lie.
+  float bare = smoothstep(.54, .66, h2 + (1. - lit) * .10) * smoothstep(.05, .5, below);
+  vec3 c = mix(snow, vec3(.055, .065, .115) * (.6 + lit), bare * .7);
+  c += vec3(.95, .42, .30) * exp(-below * 7.) * .22;
+  // Mist gathers at their feet.
+  float mist = far * .8 + (1. - far) * exp(-max(y, 0.) * 2.2) * .6;
+  return vec4(mix(c, sky(vec2(p.x, rest + .5)), mist), cover);
 }
 
 vec3 above(vec2 raw) {
@@ -93,31 +96,96 @@ vec3 above(vec2 raw) {
   return c + vec3(.42, .50, .62) * storm * smoothstep(.42, .72, gust) * .34;
 }
 
+void main() {
+  // Everything back here stands on the horizon, not on the waterline in front.
+  vec2 raw = uv * view - vec2(0, .66);
+  o = raw.y < rest - 1.6 ? vec4(0, 0, 0, 1) : vec4(above(raw), 1);
+}`;
+
+/** The sea, cut away at the front. */
+export const SCENE_FS = `#version 300 es
+precision highp float;
+in vec2 uv; out vec4 o;
+${SCENE_HEADER}
+uniform sampler2D goo, back;
+uniform float stress, flash;
+${SKY}
+${HORIZON}
+float h1(float n) { return fract(sin(n * 78.233) * 43758.545); }
+
+/** Bright nets of light, focused by the ripples above. Two of them drifting apart. */
+float caustic(vec2 q) {
+  vec2 w = texture(noise, q * .16 + time * vec2(.004, .003)).rg - .5;
+  float a = texture(noise, q * vec2(.105, .135) + w * .17 + time * vec2(.0065, .002)).b;
+  float b = texture(noise, q * vec2(.085, .115) - w * .19 - time * vec2(.0050, .003) + .37).b;
+  float net = exp(-a * 13.) * .55 + exp(-b * 11.) * .55;
+  return net * net + exp(-(a + b) * 9.) * .7;
+}
+
+/** The top of the sea, running back to the horizon and mirroring what's there. */
+vec3 seaTop(vec2 raw, float ice) {
+  float t = max(rest + HORIZON - raw.y, 0.);
+  float z = 1. / (t + .05), mid = view.x * .5;
+  vec2 w = vec2((raw.x - mid) * z * .055 + 3., z * .42);
+  // Ripples flatten out with distance, or they would shimmer.
+  float calm = 1. / (1. + z * .11);
+  vec2 n1 = texture(noise, w * vec2(.55, .50) + time * vec2(.006, .013)).rg - .5;
+  vec2 n2 = texture(noise, w * vec2(1.35, 1.05) + time * vec2(-.011, .017)).gr - .5;
+  vec2 n = (n1 * 1.3 + n2 * .9) * calm;
+  vec2 up = vec2(raw.x + n.x * 1.6, rest + HORIZON + t * 1.9 + abs(n.y) * 2.2 + .04);
+  vec3 mirror = texture(back, up / view).rgb;
+  // Nearer water is seen more steeply, so it shows its own colour.
+  float steep = smoothstep(.02, .75, t + n.y * .8);
+  vec3 c = mix(mirror * .92, vec3(.012, .125, .175) + mirror * .22, steep * .85);
+  // The sun's path.
+  float dx = raw.x - view.x * .62;
+  float glint = smoothstep(.16, .42, n.x + n.y * .8 + .10) * exp(-dx * dx * (.10 + t * .6));
+  c += vec3(1.9, .92, .55) * glint * (1. - storm) * (1. - steep * .4);
+  // Frozen: a snowy plain with faint pressure lines.
+  float drift = texture(noise, w * vec2(.40, .8)).r;
+  vec3 snow = mix(vec3(.44, .50, .70), vec3(.86, .80, .90), smoothstep(.3, .7, drift)) * mix(.95, .62, steep) + mirror * .10;
+  snow -= vec3(.16, .11, .06) * exp(-texture(noise, w * .55).b * 30.) * calm;
+  return mix(c, snow, smoothstep(.45, .85, ice));
+}
+
 /** Looking into the sea. dd is depth below the surface. */
 vec3 water(vec2 p, vec2 raw, float dd, float ice, float foam, float slope) {
   float lid = 1. - ice * .45;
   vec2 q = raw - offset * .55;
-  q.x += slope * .5 * exp(-dd * .8) + sin(p.y * 2.3 + time * .8) * .03;
-  vec3 c = mix(vec3(.020, .205, .275), vec3(.003, .018, .058), 1. - exp(-dd * .62));
-  // Undersides of the icebergs, fading into the dark.
-  vec2 r = ridge(q.x + 1.7, 5.2, 23.);
-  float gap = smoothstep(.02, .42, abs((q.x + 1.7) / view.x - .60));
-  float keel = 4.4 * (r.x * r.x * 1.1 - .08) * gap;
-  float body = smoothstep(-.10, .10, keel - dd);
-  float facet = texture(noise, vec2(q.x * .09 - dd * .04, dd * .13)).r;
-  c += vec3(.035, .20, .26) * body * (.35 + facet * .95) * exp(-dd * .48) * lid;
-  // Shafts of low sun, leaning away from it.
-  float lean = q.x + dd * .55;
-  float ray = texture(noise, vec2(lean * .055 + time * .003, time * .010)).r * texture(noise, vec2(lean * .17 - time * .006, .4)).g;
-  c += vec3(.10, .46, .47) * smoothstep(.17, .42, ray) * exp(-dd * .46) * .62 * lid * (1. - storm * .7);
-  // Ripples of light just under the surface.
-  vec2 w = texture(noise, vec2(p.x * .10 + time * .012, dd * .22 - time * .010)).rg;
-  float web = 1. - smoothstep(0., .055, abs(w.r - .5 + (w.g - .5) * .35));
-  c += vec3(.16, .52, .54) * web * exp(-dd * 1.5) * .42 * lid;
-  // Air beaten into the water.
-  float froth = texture(noise, vec2(p.x * .34, p.y * .42 - time * .06)).g;
-  c = mix(c, vec3(.44, .66, .74), smoothstep(.0, .5, foam * (froth + .35) - dd * .55) * .78);
-  return c;
+  // Down deep the light stays put. Only the upper water moves with the waves.
+  float still = rest - p.y, skin = dd;
+  dd = mix(dd, max(still, 0.) + .35, smoothstep(.0, 3.6, dd) * .85);
+  q.x += clamp(slope, -1.5, 1.5) * .22 * exp(-dd * .8);
+  // Clear near the top, then the red goes, then the green.
+  vec3 c = vec3(.003, .022, .062) + vec3(.012, .105, .150) * exp(-dd * .36) + vec3(.034, .175, .175) * exp(-dd * .80);
+  // Undersides of the icebergs, soft with distance.
+  float k = texture(noise, vec2(q.x * .030 + .3, .37)).r;
+  float body = smoothstep(.75, -.75, dd - (k - .36) * 9.);
+  float facet = texture(noise, vec2(q.x * .05 - still * .025, still * .07)).r;
+  c += vec3(.018, .100, .125) * body * (.4 + facet) * exp(-dd * .42) * lid;
+  // Shafts of low sun, leaning away from it and swaying with the swell.
+  float lean = q.x + still * .55 + sin(time * .32 + q.x * .4) * .10;
+  float ray = texture(noise, vec2(lean * .055 + time * .0025, time * .009)).r * .62 + texture(noise, vec2(lean * .15 - time * .004, .4)).g * .38;
+  c += vec3(.10, .40, .40) * smoothstep(.42, .74, ray) * exp(-dd * .40) * .85 * lid * (1. - storm * .7);
+  // Light dancing in the upper water.
+  float net = caustic(vec2(p.x + still * .35, still * 1.5 + p.x * .12));
+  c += vec3(.24, .58, .54) * net * exp(-dd * .95) * smoothstep(.0, .5, skin) * .50 * lid * (1. - storm * .5);
+  // The bright skin seen from just underneath.
+  c += vec3(.16, .40, .42) * exp(-skin * 7.) * .55 * lid;
+  // Motes hanging in the water give it depth.
+  vec2 g = (p + vec2(sin(time * .2 + p.y) * .1, -time * .02)) * 3.2, gi = floor(g);
+  float m = h1(gi.x * 13.7 + gi.y * 71.3);
+  c += vec3(.25, .45, .48) * step(.86, m) * smoothstep(.07, .0, length(fract(g) - .5 - (vec2(h1(m * 71.), h1(m * 33.)) - .5) * .7)) * exp(-dd * .3) * .22;
+
+  // Air beaten into the water: a white crest, then clouds of tiny bubbles thinning with depth.
+  float cloud = texture(noise, vec2(p.x * .16, p.y * .20 - time * .035)).g;
+  float fizz = texture(noise, vec2(p.x * .85 + cloud * .4, p.y * .95 - time * .10)).r;
+  float lace = texture(noise, vec2(p.x * .42 + cloud * .25, p.y * .60 - time * .05)).b;
+  float crest = smoothstep(.10, .75, foam * 1.10 - skin * 3.4 + (fizz - .5) * 1.1);
+  crest *= .60 + .40 * smoothstep(.22, .02, lace);
+  float haze = smoothstep(.05, .95, foam * 1.1 - skin * .55 + (cloud - .5) * 1.5) * (.35 + fizz * .55);
+  c = mix(c, vec3(.13, .42, .48) + c * .4, haze * .62);
+  return mix(c, vec3(.74, .84, .90), crest * .52);
 }
 
 void main() {
@@ -127,7 +195,9 @@ void main() {
   float l = surfaceAt(p.x / view.x - tx).r;
   float r = surfaceAt(p.x / view.x + tx).r;
   float slope = (r - l) / (2. * tx * view.x);
-  float depth = (rest + s.r - p.y) / sqrt(1. + slope * slope);
+  float depth = rest + s.r - p.y;
+  // The nearest surface is off to the side of a steep wave, but only close to it.
+  depth /= sqrt(1. + slope * slope * exp(-max(depth, 0.) * .9));
   float ice = s.a;
   // Snow drifted over the frozen surface.
   float drift = texture(noise, vec2((p.x - s.g) * .11, .77)).r;
@@ -139,7 +209,11 @@ void main() {
   if (depth < px && depth > -px) inside = max(inside, smoothstep(-px, px, depth));
 
   vec3 c = vec3(0);
-  if (inside < 1. || depth <= 0.) c = above(raw);
+  if (inside < 1. || depth <= 0.) {
+    c = texture(back, uv).rgb;
+    float line = smoothstep(-.012, .012, rest + HORIZON - (raw.y - offset.y * .5));
+    if (line > 0.) c = mix(c, seaTop(raw - vec2(0, offset.y * .5), s.a), line);
+  }
   if (inside > 0.) {
     vec3 w;
     if (depth <= 0.) {
@@ -149,11 +223,15 @@ void main() {
         texture(goo, uv + vec2(0, t.y)).r - texture(goo, uv - vec2(0, t.y)).r);
       float thin = smoothstep(2.0, 1., field);
       vec3 n = normalize(vec3(-grad * 1.6, .55 + (1. - thin) * .6));
-      vec3 seen = sky(raw - n.xy * 2.6);
-      float glint = pow(max(dot(n, normalize(vec3(.35, .75, .55))), 0.), 22.);
-      float fres = pow(1. - n.z, 2.);
-      w = mix(seen * vec3(.55, .82, .90), vec3(.05, .27, .35), .34) + vec3(.42, .60, .72) * fres * .55 + vec3(1.5, 1.35, 1.2) * glint;
-      w += vec3(.55, .24, .14) * max(n.x, 0.) * .5 * (1. - storm);
+      // What's behind it, seen upside down and squeezed, as through a glass bead.
+      vec2 at = uv - n.xy * vec2(.07, .20);
+      at.y = max(at.y, (rest + HORIZON + .15) / view.y);
+      vec3 seen = texture(back, at).rgb;
+      float glint = pow(max(dot(n, normalize(vec3(.35, .75, .55))), 0.), 40.);
+      float fres = pow(1. - n.z, 3.);
+      // Mostly clear: a cool tint in the body, light gathered along the lower edge.
+      w = mix(c, seen * vec3(.80, .97, 1.02), .62) + vec3(.02, .07, .09);
+      w += vec3(.30, .42, .50) * (fres * .30 + smoothstep(.15, .8, -n.y) * .22) + vec3(1.6, 1.45, 1.3) * glint;
     } else {
       float dd = depth;
       w = water(p, raw, dd, ice, s.b, slope);
@@ -184,7 +262,8 @@ void main() {
       // Snow cap once it can bear one, otherwise a bright waterline.
       float cap = smoothstep(.45, .9, ice) * smoothstep(.13 + drift * .10, .03, dd);
       w = mix(w, vec3(.66, .72, .86) * (.80 + fine.r * .4) + vec3(.22, .07, .0) * (1. - storm), cap);
-      w += vec3(.62, .66, .70) * exp(-dd * 30.) * (.35 + s.b * .8) * (1. - cap);
+      // Where the surface meets the glass: a thin bright edge.
+      w += vec3(.62, .72, .76) * exp(-dd * 34.) * (.42 + s.b * .4) * (1. - cap);
     }
     w += vec3(.35, .45, .5) * flash * exp(-max(depth, 0.) * 1.6);
     c = mix(c, w, inside);
