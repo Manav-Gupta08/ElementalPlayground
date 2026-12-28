@@ -283,7 +283,7 @@ float sd(vec2 d) {
 vec2 turn(vec2 v) { return vec2(v.x * rot.x - v.y * rot.y, v.x * rot.y + v.y * rot.x); }
 vec2 unturn(vec2 v) { return vec2(v.x * rot.x + v.y * rot.y, -v.x * rot.y + v.y * rot.x); }
 void main() {
-  float scale = info.x, moss = info.z;
+  float scale = info.x, moss = max(info.z, 0.), char_ = max(-info.z, 0.);
   float px = fwidth(q.x) + fwidth(q.y);
   float k = max(scale, 2.0);
   vec2 su = q * k * .11 + info.w * 7.;
@@ -325,10 +325,15 @@ void main() {
   float air = max(0., dot(n, normalize(vec3(-.2, .85, .5))));
   vec3 lit = mix(vec3(2.1, 1.35, .72) * sun + vec3(.34, .30, .20) * air + .08,
     vec3(.34, .40, .42) * sun + vec3(.22, .33, .40) * air + vec3(.05, .07, .08), dusk);
+  // Burnt wood goes black and cracks into little squares, with embers in the gaps.
+  float tile = texture(noise, su * 2.3).b;
+  c = mix(c, vec3(.018, .015, .015) * (.5 + smoothstep(.0, .12, tile) * 1.4), clamp(char_ * 1.3 - rough * .3, 0., .94));
   // Light from behind catches the far edge.
   float edge = pow(1. - smoothstep(0., .022, d), 2.) * max(0., dot(face, normalize(to)));
   c = c * lit + mix(vec3(1.4, .72, .22), vec3(.12, .20, .22), dusk) * edge * .55;
   c = mix(vec3(.105, .058, .034) * (.35 + rough * .8) * mix(1.4, .6, dusk), c, front);
+
+  c += vec3(1.7, .30, .03) * exp(-tile * 34.) * smoothstep(.45, .95, char_) * front * (.6 + .4 * sin(time * 3. + rough * 30.));
 
   // Moss creeps over whatever faces up.
   float tuft = texture(noise, su * 4.6).g;

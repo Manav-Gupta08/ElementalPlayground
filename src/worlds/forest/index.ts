@@ -4,11 +4,12 @@ import {
   createTarget, deleteTarget,
 } from '../../engine/gl';
 import { L, L_STRIDE, Leaves } from '../../engine/leaves';
+import { Mix } from '../../engine/mix';
 import { bakeNoise } from '../../engine/noise';
 import { P, P_STRIDE, Particles } from '../../engine/particles';
 import { type Atlas, buildAtlas } from '../../engine/shapes';
 import { LiquidSurface } from '../../engine/surface';
-import type { Frame, Motion, Status, World, WorldDef } from '../../engine/world';
+import type { Frame, Matter, Motion, Status, World, WorldDef } from '../../engine/world';
 import { Birds } from './birds';
 import {
   BIRD_FS, BIRD_VS, BODY_FS, FLY_FS, FLY_VS, FRINGE_FS, SCENE_FS, WOOD_FS,
@@ -63,6 +64,8 @@ class ForestWorld implements World {
   private fly: Program;
   private fringe: Program;
   private noise: Target;
+  private mix: Mix;
+  private light: [number, number, number] = [1, 1, 1];
   private vao: WebGLVertexArrayObject;
   private birdBatch: QuadBatch;
   private flyBatch: QuadBatch;
@@ -83,6 +86,10 @@ class ForestWorld implements World {
     this.birdBatch = new QuadBatch(gl, 16, 2);
     this.flyBatch = new QuadBatch(gl, this.lights.capacity, 2);
     this.noise = bakeNoise(gl);
+    this.mix = new Mix(gl, {
+      surface: this.ground, bodies: this.floaters.bodies, noise: this.noise, type: 'ground',
+      light: this.light, wooden: true, fuel: () => this.ground.b, wind: () => this.gust,
+    });
   }
 
   resize(width: number): void {
@@ -92,6 +99,7 @@ class ForestWorld implements World {
     const { ground } = this;
     ground.resize(width, 0, 0.5);
     this.friction = new Float32Array(ground.n);
+    this.mix.resize();
     this.grip = new Float32Array(ground.n);
     this.hold = new Float32Array(ground.n);
     this.floaters.resize(width);
@@ -113,31 +121,35 @@ class ForestWorld implements World {
   }
 
   step(dt: number, motion: Motion): void {
-    const { ground, friction, hold, width } = this;
+    const { ground, friction, hold, width, mix } = this;
     const { n, a, b, vx } = ground;
     const { energy } = motion;
     this.time += dt;
     this.quiet = energy > 0.08 ? 0 : this.quiet + dt;
-    this.nerves = Math.max(energy, this.nerves - dt * 0.35, this.gale);
+    this.nerves = Math.max(energy, this.nerves - dt * 0.35, this.gale, Math.min(1, mix.burning * 9));
     this.weather(dt, energy);
 
     const shaken = Math.min(1, energy * 1.5);
     for (let i = 0; i < n; i++) {
       const goal = Math.max(shaken, Math.min(0.5, Math.abs(vx[i]) * 0.35));
       a[i] += (goal - a[i]) * Math.min(1, dt * (goal > a[i] ? 9 : 2.4));
+      if (b[i] < 0.5) b[i] += dt * 0.006 * this.canopy;
       b[i] = Math.max(0.08, b[i] - (this.gale * 0.22 + Math.max(0, energy - 0.3) * 0.10) * dt);
       const firm = 1 - a[i];
       friction[i] = 0.12 + 0.75 * firm;
       hold[i] = 70 * firm * firm;
     }
     const { bodies } = this.floaters;
+    mix.step(dt, motion.ax, energy);
+    this.floaters.sim.ground = mix.footing;
     this.floaters.sim.step(dt, motion.ax * 0.5 * (0.1 + a[n >> 1]), motion.ay * 0.55, 5, this.grip, hold);
     ground.step(dt, motion.ax * 0.36, motion.ay * 0.5, 2.2, 0.4, friction);
 
     for (const q of bodies) {
       const speed = Math.abs(q.vx) + Math.abs(q.vy) + Math.abs(q.spin);
-      const goal = speed > 1.5 ? 0 : 1;
-      q.heat += (goal - q.heat) * dt * (goal ? 0.03 : Math.min(1.5, speed * 0.12));
+      // Moss grows back slowly; fire leaves the wood charred (below 0) for a while.
+      const goal = q.burn > 0 ? -1 : speed > 1.5 ? Math.min(0, q.heat) : 1;
+      q.heat += (goal - q.heat) * dt * (goal < 0 ? 0.6 : goal ? 0.03 : Math.min(1.5, speed * 0.12));
       if (q.impact < 3 || Math.random() > dt * 60) continue;
       this.kick(q.impactX, q.scale * 0.6, q.impact * 0.6, 3);
       this.birds.scare(q.x, q.y, 2.5);
@@ -150,10 +162,21 @@ class ForestWorld implements World {
     this.leaves.step(dt, motion.ax, ground, bodies, this.wind, (x) => {
       const i = ground.index(x);
       for (let j = Math.max(0, i - 2); j <= Math.min(n - 1, i + 2); j++) b[j] = Math.min(1, b[j] + 0.02);
-    });
+    }, mix.burning > 0 || mix.hot > 0 ? this.catches : undefined);
     this.birds.step(dt, bodies.slice(0, WORD.length), this.nerves, this.gust);
     this.glow(dt);
   }
+
+  /** Whether a leaf here is close enough to a fire to go up with it. */
+  private catches = (x: number, y: number): boolean => {
+    const { mix, ground } = this;
+    const col = ground.index(x);
+    const heat = Math.max(mix.fire[col], mix.melt[col] > 0.02 ? mix.heat[col] : 0);
+    if (heat < 0.45 || y > ground.h[col] + mix.melt[col] + 0.2 + heat * 0.4 || Math.random() > 0.05) return false;
+    mix.flame(x, y, rand(0.10, 0.22));
+    if (Math.random() < 0.4) mix.spark(x, y, rand(-0.6, 0.6), rand(1.5, 3.5), 1.3);
+    return true;
+  };
 
   private weather(dt: number, energy: number): void {
     if (this.blowing > 0) {
@@ -178,7 +201,13 @@ class ForestWorld implements World {
     const late = this.quiet > 6 ? 1 : 0.1;
     this.dusk += (late - this.dusk) * dt * (late > this.dusk ? 0.075 : energy > 0.1 ? 0.6 : 0.10);
     this.grown += ((this.quiet > 3 ? 1 : 0.3) - this.grown) * dt * (energy > 0.3 ? 0.7 : 0.05);
+    this.grown = Math.min(1, this.grown + this.mix.soaked * dt * 0.4);
+    this.canopy = Math.max(0.12, this.canopy - this.mix.burning * dt * 0.12);
     this.post.rays.strength = 0.42 * (1 - this.dusk * 0.85);
+    const { light, dusk } = this;
+    light[0] = 1.15 - dusk * 0.93;
+    light[1] = 0.88 - dusk * 0.56;
+    light[2] = 0.56 - dusk * 0.18;
   }
 
   /** Air speed at a point: a breeze that comes and goes, plus whirlwinds in a gale. */
@@ -311,8 +340,10 @@ class ForestWorld implements World {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disable(gl.SCISSOR_TEST);
 
+    this.mix.drawGround(f);
     this.leaves.draw(f, 1.15 - this.dusk * 0.81);
     this.drawBirds(f, bird);
+    this.mix.drawAir(f);
 
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.useProgram(fly.handle);
@@ -401,11 +432,18 @@ class ForestWorld implements World {
     }
   }
 
+  pour(kind: Matter, x: number, y: number, dt: number): void {
+    this.mix.pour(kind, x, y, dt);
+  }
+
   status(): Status {
     const { perched } = this.birds;
     const label =
       this.blowing > 0 ? 'Gale' :
       this.charge > 0.6 ? 'Wind rising' :
+      this.mix.burning > 0.03 ? 'On fire' :
+      this.mix.hot > 0.05 ? 'Smouldering' :
+      this.mix.soaked > 0.08 ? 'After the rain' :
       this.nerves > 0.25 ? 'Startled' :
       this.flies > 4 ? 'Fireflies out' :
       this.dusk > 0.45 ? 'Getting dark' :
@@ -422,6 +460,7 @@ class ForestWorld implements World {
     const { gl } = this;
     this.ground.dispose();
     this.floaters.dispose();
+    this.mix.dispose();
     [this.leaves, this.birdBatch, this.flyBatch].forEach((b) => b.dispose());
     deleteTarget(gl, this.noise);
     deleteTarget(gl, this.backdrop);
@@ -436,6 +475,7 @@ export const forest: WorldDef = {
   name: 'Forest',
   accent: '#c9d458',
   tapHint: 'Tap to kick up the leaves',
+  pours: ['water', 'lava', 'sand'],
   description: 'An autumn wood in low sun, with birds perching on wooden letters among the fallen leaves',
   async create(gl) {
     await document.fonts.load(`100px ${FONT}`, WORD);

@@ -45,6 +45,18 @@ h1 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; }
 #worlds { display: flex; gap: 4px; margin-top: 10px; }
 #worlds[hidden] { display: none; }
 
+#pours { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
+#pours span { font-size: 0.875rem; font-weight: 600; margin: 0 6px 0 2px; text-shadow: 0 0 3px rgb(0 0 0 / 0.75), 0 1px 14px rgb(0 0 0 / 0.8); }
+#pours button { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; font-size: 0.875rem; }
+#pours button::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--swatch); }
+#pours button[aria-pressed='true'] { background: var(--swatch); border-color: var(--swatch); }
+#pours button[aria-pressed='true']::before { background: #120c0a; }
+[data-kind='lava'] { --swatch: #ff7a33; }
+[data-kind='water'] { --swatch: #6cc3ee; }
+[data-kind='sand'] { --swatch: #eebd72; }
+[data-kind='leaves'] { --swatch: #dd8a2e; }
+#stage.pouring { cursor: crosshair; }
+
 .reading { text-align: right; min-width: 9.5rem; }
 #value {
   font-family: 'Dela Gothic One', sans-serif;
@@ -88,14 +100,20 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 button[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #120c0a; }
 button[hidden] { display: none; }
 
-#stats { position: fixed; top: 112px; left: 26px; font-size: 0.8125rem; color: var(--dim); }
+#stats { position: fixed; top: 154px; left: 26px; font-size: 0.8125rem; color: var(--dim); }
 
 .fallback { display: none; }
 .unsupported .hud, .unsupported #stage { display: none; }
 .unsupported .fallback { display: grid; place-content: center; height: 100%; padding: 24px; text-align: center; }
 
 @media (max-width: 560px) {
-  .hud { padding-inline: 18px; }
+  /* The buttons need the full width, so the reading moves below them. */
+  .hud { padding-inline: 18px; grid-template: auto auto 1fr auto / minmax(0, 1fr); }
+  .reading { justify-self: end; margin-top: 12px; }
+  .foot { grid-row: 4; }
+  #worlds button { padding: 0 12px; }
+  #pours button { padding: 0 10px; }
+  #stats { left: 18px; }
   #hint { font-size: 0.9375rem; }
   .actions { flex-direction: column-reverse; }
 }

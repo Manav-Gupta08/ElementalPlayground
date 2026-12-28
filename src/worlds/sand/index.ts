@@ -3,11 +3,12 @@ import {
   type GL, type Program, type Target, FULLSCREEN_VS, QuadBatch, bindTarget, bindTexture, createProgram,
   deleteTarget,
 } from '../../engine/gl';
+import { Mix } from '../../engine/mix';
 import { bakeNoise } from '../../engine/noise';
 import { P, P_STRIDE, Particles } from '../../engine/particles';
 import { type Atlas, buildAtlas } from '../../engine/shapes';
 import { LiquidSurface } from '../../engine/surface';
-import type { Frame, Motion, Status, World, WorldDef } from '../../engine/world';
+import type { Frame, Matter, Motion, Status, World, WorldDef } from '../../engine/world';
 import { BIT, BIT_FS, BIT_VS, BODY_FS, SCENE_FS, VEIL_FS } from './shaders';
 
 const FONT = '"Dela Gothic One"';
@@ -51,6 +52,8 @@ class SandWorld implements World {
   private bit: Program;
   private veil: Program;
   private noise: Target;
+  private mix: Mix;
+  private light: [number, number, number] = [1.2, 0.98, 0.74];
   private vao: WebGLVertexArrayObject;
   private bits: QuadBatch;
 
@@ -66,6 +69,10 @@ class SandWorld implements World {
     this.vao = gl.createVertexArray()!;
     this.bits = new QuadBatch(gl, this.grains.capacity + this.dust.capacity, 2);
     this.noise = bakeNoise(gl);
+    this.mix = new Mix(gl, {
+      surface: this.bed, bodies: this.floaters.bodies, noise: this.noise, type: 'ground',
+      light: this.light, wind: () => this.wind * 0.8,
+    });
     this.dunes = rand(0, 40);
   }
 
@@ -75,6 +82,7 @@ class SandWorld implements World {
     const { bed } = this;
     bed.resize(width, 0, 0.3);
     this.friction = new Float32Array(bed.n);
+    this.mix.resize();
     this.grip = new Float32Array(bed.n);
     this.hold = new Float32Array(bed.n);
     this.goal = new Float32Array(bed.n);
@@ -103,7 +111,7 @@ class SandWorld implements World {
   }
 
   step(dt: number, motion: Motion): void {
-    const { bed, friction, hold } = this;
+    const { bed, friction, hold, mix } = this;
     const { n, a, b, vx } = bed;
     this.time += dt;
     this.quiet = motion.energy > 0.08 ? 0 : this.quiet + dt;
@@ -118,13 +126,16 @@ class SandWorld implements World {
       a[i] += (goal - a[i]) * Math.min(1, dt * (goal > a[i] ? 9 : 1.7));
       b[i] += (a[i] > 0.25 ? (1 - b[i]) * 1.8 : -b[i] * 0.045) * dt;
       const firm = 1 - a[i];
-      friction[i] = 0.05 + (REPOSE - 0.05) * firm;
+      // Damp sand clings together, which is why sandcastles stand.
+      friction[i] = 0.05 + (REPOSE - 0.05) * firm + mix.wet[i] * 0.7 + Math.min(0.8, mix.rock[i] * 3);
       hold[i] = 78 * firm * firm;
       loose += a[i];
     }
     this.loose = loose / n;
 
     this.settle(dt);
+    mix.step(dt, motion.ax, motion.energy);
+    this.floaters.sim.ground = mix.footing;
     this.floaters.sim.step(dt, motion.ax * 0.5 * this.loose, motion.ay * 0.5, 5.5, this.grip, hold);
     bed.step(dt, motion.ax * 0.42, motion.ay * 0.5, 1.6, 0.35, friction);
     this.blow(dt);
@@ -159,7 +170,8 @@ class SandWorld implements World {
     const rate = (0.05 + this.storm * 0.95) * dt;
     let sum = 0;
     for (let i = 0; i < n; i++) {
-      const move = Math.max(-rate, Math.min(rate, (goal[i] - h[i]) * dt * 2));
+      const free = 1 - Math.min(1, this.mix.wet[i] * 1.5 + this.mix.rock[i] * 8);
+      const move = Math.max(-rate, Math.min(rate, (goal[i] - h[i]) * dt * 2)) * free;
       h[i] += move;
       sum += move;
     }
@@ -176,7 +188,7 @@ class SandWorld implements World {
       const b = bodies[i];
       const top = b.y + (b.shape.hh - b.shape.cy) * b.scale;
       const over = top - this.bed.heightAt(b.x);
-      if (calm && b.wet > 0.12 && over > -0.12) b.y -= dt * 0.045 * Math.min(1, (over + 0.12) * 3);
+      if (calm && b.wet > 0.12 && over > -0.12 && this.mix.wet[this.bed.index(b.x)] < 0.2) b.y -= dt * 0.045 * Math.min(1, (over + 0.12) * 3);
       if (i < WORD.length) buried += b.wet;
       const goal = b.wet > 0.98 ? 0 : this.storm > 0.3 ? 1 : Math.abs(b.spin) + Math.abs(b.vy) > 1 ? 0 : 0.8;
       b.heat += (goal - b.heat) * dt * (goal > b.heat ? 0.12 + this.storm : 1.2);
@@ -207,7 +219,7 @@ class SandWorld implements World {
     for (let k = Math.floor(lifts + Math.random()); k > 0; k--) {
       const i = (Math.random() * n) | 0;
       const crest = h[i] - (h[Math.max(0, i - 12)] + h[Math.min(n - 1, i + 12)]) / 2;
-      if (Math.random() > 0.05 + crest * 2.2 + this.storm * 0.5) continue;
+      if (Math.random() > 0.05 + crest * 2.2 + this.storm * 0.5 || this.mix.wet[i] + this.mix.rock[i] > 0.15) continue;
       this.grain(i * dx, h[i] + 0.02, this.wind * rand(0.7, 1.5), rand(0.3, 1.5) * (1 + this.storm * 1.6));
     }
     if (this.storm > 0.2 && Math.random() < dt * this.width * this.storm * 1.1) {
@@ -307,6 +319,9 @@ class SandWorld implements World {
     gl.uniform1f(body.u.cells, this.atlas.count);
     this.floaters.draw();
 
+    this.mix.drawGround(f);
+    this.mix.drawAir(f);
+
     gl.useProgram(bit.handle);
     gl.uniform2f(bit.u.view, f.width, f.height);
     gl.uniform2f(bit.u.offset, f.offsetX, f.offsetY);
@@ -370,10 +385,17 @@ class SandWorld implements World {
     }
   }
 
+  pour(kind: Matter, x: number, y: number, dt: number): void {
+    this.mix.pour(kind, x, y, dt);
+  }
+
   status(): Status {
     const label =
       this.blowing > 0 ? 'Sandstorm' :
       this.charge > 0.6 ? 'Wind rising' :
+      this.mix.hot > 0.05 ? 'Fusing to glass' :
+      this.mix.grown > 0.10 ? 'Oasis' :
+      this.mix.soaked > 0.08 ? 'Soaking in' :
       this.loose > 0.35 ? 'Sliding' :
       this.buried > 0.93 ? 'Buried' :
       this.buried > 0.68 ? 'Sinking' : 'Drifting';
@@ -388,6 +410,7 @@ class SandWorld implements World {
     const { gl } = this;
     this.bed.dispose();
     this.floaters.dispose();
+    this.mix.dispose();
     this.bits.dispose();
     deleteTarget(gl, this.noise);
     gl.deleteTexture(this.atlas.tex);
@@ -401,6 +424,7 @@ export const sand: WorldDef = {
   name: 'Sand',
   accent: '#f2b457',
   tapHint: 'Tap to blast a crater',
+  pours: ['water', 'lava', 'leaves'],
   description: 'Desert dunes in afternoon sun, cut away to show the layers below, with sandstone letters half buried in them',
   async create(gl) {
     await document.fonts.load(`100px ${FONT}`, WORD);

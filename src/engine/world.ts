@@ -3,6 +3,9 @@ import type { GL, Target } from './gl';
 /** World space is always 10 units tall, y up, origin at the bottom-left. */
 export const VIEW_HEIGHT = 10;
 
+/** What each world has to offer the others. */
+export type Matter = 'lava' | 'water' | 'sand' | 'leaves';
+
 export interface Motion {
   /** Apparent acceleration felt inside the world, units/s². */
   ax: number;
@@ -59,6 +62,8 @@ export interface World {
   drag(x: number, y: number): void;
   release(): void;
   tap(x: number, y: number): void;
+  /** Something from another world being poured in at a point. Called every step while it runs. */
+  pour(kind: Matter, x: number, y: number, dt: number): void;
   status(): Status;
   /** Surface height texture, used by the heat shimmer. */
   readonly surface: { tex: WebGLTexture; rest: number };
@@ -71,6 +76,8 @@ export interface WorldDef {
   /** Tints the text, buttons and meter. */
   accent: string;
   tapHint: string;
+  /** What can be poured in from the other worlds. */
+  pours: Matter[];
   /** What the scene shows, for screen readers. */
   description: string;
   create(gl: GL): Promise<World>;

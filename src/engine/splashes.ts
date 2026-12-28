@@ -9,7 +9,7 @@ import type { Frame } from './world';
 
 /** Splashes are soft blobs added into a small texture. Where they overlap
  *  each other or the pool, they pull together like real liquid. */
-const GOO_VS = `#version 300 es
+export const GOO_VS = `#version 300 es
 layout(location = 0) in vec4 a; layout(location = 1) in vec4 b;
 uniform vec2 view, offset;
 out vec2 q; out float heat;

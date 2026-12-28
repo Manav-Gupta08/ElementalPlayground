@@ -26,6 +26,8 @@ export interface Body {
   heat: number;
   /** 0..1, how much liquid is still clinging to it. */
   soak: number;
+  /** Above 0 while it's on fire. */
+  burn: number;
   seed: number;
   /** Circle centres in world space, refreshed every step. */
   points: Float32Array;
@@ -46,7 +48,7 @@ export function createBody(
   for (let i = 0; i < n; i++) share[i] /= area;
   const b: Body = {
     shape, x, y, angle: 0, vx: 0, vy: 0, spin: 0, scale: 1, mass: 1, inertia: 1, reach: 1,
-    density, keel, wet: 0, heat: 0, soak: 0, seed: Math.random(), points: new Float32Array(n * 2), share,
+    density, keel, wet: 0, heat: 0, soak: 0, burn: 0, seed: Math.random(), points: new Float32Array(n * 2), share,
     impact: 0, impactX: 0,
   };
   scaleBody(b, scale);
@@ -151,6 +153,8 @@ export class BodySim {
         const under = u * u * (3 - 2 * u);
         const share = b.share[i] * under;
         const col = liquid.index(px);
+        // Standing on dry land, not in the liquid.
+        if (this.ground && this.ground[col] > liquid.h[col] - 0.05) continue;
         const rx = px - b.x;
         const ry = py - b.y;
         // Liquid moves with the surface near the top and not at all at the bottom.
@@ -354,7 +358,7 @@ export class BodySim {
       }
     }
     // Ground can rise under something, so ease it out rather than fire it off.
-    const ease = Math.min(0.02, sunk * 0.25);
+    const ease = Math.min(0.008, sunk * 0.25);
     b.x += (left - right) * 0.4 + gx * ease;
     b.y += (low - high) * 0.4 + gy * ease;
   }

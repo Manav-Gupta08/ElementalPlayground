@@ -3,12 +3,13 @@ import {
   type GL, type Program, type Target, FULLSCREEN_VS, QuadBatch, bindTarget, bindTexture, createProgram,
   deleteTarget,
 } from '../../engine/gl';
+import { Mix } from '../../engine/mix';
 import { bakeNoise } from '../../engine/noise';
 import { P, P_STRIDE, Particles } from '../../engine/particles';
 import { type Atlas, buildAtlas } from '../../engine/shapes';
 import { Splashes } from '../../engine/splashes';
 import { LiquidSurface } from '../../engine/surface';
-import type { Frame, Motion, Status, World, WorldDef } from '../../engine/world';
+import type { Frame, Matter, Motion, Status, World, WorldDef } from '../../engine/world';
 import { BODY_FS, EMBER_FS, EMBER_VS, SCENE_FS } from './shaders';
 
 const FONT = '"Dela Gothic One"';
@@ -43,6 +44,7 @@ class LavaWorld implements World {
   private body: Program;
   private ember: Program;
   private noise: Target;
+  private mix: Mix;
   private vao: WebGLVertexArrayObject;
   private emberBatch: QuadBatch;
 
@@ -57,6 +59,10 @@ class LavaWorld implements World {
     this.vao = gl.createVertexArray()!;
     this.emberBatch = new QuadBatch(gl, this.embers.capacity, 2);
     this.noise = bakeNoise(gl);
+    this.mix = new Mix(gl, {
+      surface: this.liquid, bodies: this.floaters.bodies, noise: this.noise, type: 'melt',
+      light: [0.95, 0.55, 0.38], touch: this.swallow,
+    });
   }
 
   resize(width: number): void {
@@ -64,6 +70,7 @@ class LavaWorld implements World {
     this.width = width;
     this.liquid.resize(width, this.heat, this.crust);
     this.grip = new Float32Array(this.liquid.n);
+    this.mix.resize();
     this.floaters.resize(width);
   }
 
@@ -88,6 +95,7 @@ class LavaWorld implements World {
     this.floaters.sim.step(dt, motion.ax * 0.55, motion.ay * 0.7, 3.2, grip);
     liquid.step(dt, motion.ax * 0.5, motion.ay * 0.6, 0.6 + this.crust * 1.5, 0.45 + this.crust * 0.2);
     this.warm(dt, motion.energy);
+    this.mix.step(dt, motion.ax, motion.energy);
     this.splash(dt, motion.energy);
     this.splashes.step(dt, motion.ax, 0.22, this.floaters.bodies, (col, r) => {
       liquid.a[col] = Math.min(1.1, liquid.a[col] + r * 0.6);
@@ -127,6 +135,28 @@ class LavaWorld implements World {
       body.heat += (goal - body.heat) * dt * (goal > body.heat ? 0.55 : 0.18);
     }
   }
+
+  /** What the lava does to things from other worlds. */
+  private swallow = (kind: Matter, col: number, r: number): boolean => {
+    const { liquid, mix } = this;
+    const { a, b, n, dx } = liquid;
+    const reach = kind === 'water' ? 5 : 8;
+    for (let i = Math.max(0, col - reach), e = Math.min(n - 1, col + reach); i <= e; i++) {
+      const k = 1 - Math.abs(i - col) / (reach + 1);
+      if (kind === 'water') {
+        // Water flashes to steam and leaves a black skin behind.
+        a[i] = Math.max(0.12, a[i] - k * r * 0.55);
+        b[i] = Math.min(1, b[i] + k * r * 1.5);
+      } else if (kind === 'sand') mix.glass[i] = Math.min(1, mix.glass[i] + k * 0.013);
+      else a[i] = Math.min(1.1, a[i] + k * 0.05);
+    }
+    if (kind === 'water') {
+      mix.steaming = Math.min(1, mix.steaming + r * 0.5);
+      this.charge = Math.max(0, this.charge - r * 0.02);
+      if (Math.random() < 0.25) this.spark(col * dx, liquid.h[col], rand(-2, 2), rand(2, 6));
+    } else if (Math.random() < 0.06) this.spark(col * dx, liquid.h[col], rand(-1, 1), rand(1, 3));
+    return true;
+  };
 
   private boil(dt: number): void {
     const { liquid, bubbles } = this;
@@ -241,6 +271,11 @@ class LavaWorld implements World {
     }
   }
 
+  private get glazed(): number {
+    const { glass } = this.mix;
+    return glass.reduce((sum, g) => sum + g, 0) / glass.length;
+  }
+
   private moveEmbers(dt: number, energy: number): void {
     const { embers, liquid } = this;
     if (Math.random() < dt * this.width * (0.25 + this.heat * 1.5 + energy * 5) * (1.1 - this.crust * 0.8)) {
@@ -302,6 +337,9 @@ class LavaWorld implements World {
     gl.uniform1f(body.u.cells, this.atlas.count);
     this.floaters.draw();
 
+    this.mix.drawGround(f);
+    this.mix.drawAir(f);
+
     // Embers
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.useProgram(ember.handle);
@@ -336,10 +374,16 @@ class LavaWorld implements World {
     this.charge = Math.min(0.99, this.charge + 0.04);
   }
 
+  pour(kind: Matter, x: number, y: number, dt: number): void {
+    this.mix.pour(kind, x, y, dt);
+  }
+
   status(): Status {
     const label =
       this.erupting > 0 ? 'Erupting' :
       this.charge > 0.6 ? 'About to blow' :
+      this.mix.steaming > 0.25 ? 'Quenching' :
+      this.glazed > 0.45 ? 'Glazed over' :
       this.crust > 0.62 ? 'Crusting over' :
       this.heat > 0.72 ? 'Churning' : 'Flowing';
     return {
@@ -354,6 +398,7 @@ class LavaWorld implements World {
     this.liquid.dispose();
     this.floaters.dispose();
     this.splashes.dispose();
+    this.mix.dispose();
     this.emberBatch.dispose();
     deleteTarget(gl, this.noise);
     gl.deleteTexture(this.atlas.tex);
@@ -367,6 +412,7 @@ export const lava: WorldDef = {
   name: 'Lava',
   accent: '#ff7a33',
   tapHint: 'Tap to pop a bubble',
+  pours: ['water', 'sand', 'leaves'],
   description: 'A pool of glowing lava in a basalt cave, with stone letters floating in it',
   async create(gl) {
     await document.fonts.load(`100px ${FONT}`, WORD);

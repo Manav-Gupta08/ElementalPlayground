@@ -5,7 +5,7 @@ import { createGL } from './engine/gl';
 import { MotionInput } from './engine/motion';
 import { Post } from './engine/post';
 import { Quality } from './engine/quality';
-import { type World, type WorldDef, VIEW_HEIGHT } from './engine/world';
+import { type Matter, type World, type WorldDef, VIEW_HEIGHT } from './engine/world';
 import { createHud } from './ui/hud';
 import { worlds } from './worlds';
 
@@ -32,12 +32,20 @@ async function start(gl: WebGL2RenderingContext): Promise<void> {
   let current: WorldDef | null = null;
   let viewWidth = VIEW_HEIGHT;
   let unitsPerPixel = 0.01;
+  /** What the pointer pours, if anything, and where. */
+  let tool: Matter | null = null;
+  let pourX = 0;
+  let pourY = 0;
 
   const hud = createHud({
     worlds,
     needsPermission: MotionInput.needsPermission,
     onShake: () => input.shake(),
     onSelect: (def) => void open(def),
+    onPour: (kind) => {
+      tool = kind;
+      canvas.classList.toggle('pouring', kind !== null);
+    },
     onEnableMotion: () => input.enableDevice(),
   });
   const touch = matchMedia('(any-pointer: coarse)').matches;
@@ -72,9 +80,9 @@ async function start(gl: WebGL2RenderingContext): Promise<void> {
     document.body.classList.add('ready');
   }
 
-  /* ---- pointer: grab an object, or grab the world itself ---- */
+  /* ---- pointer: pour, grab an object, or grab the world itself ---- */
   let pointer = -1;
-  let mode: 'object' | 'world' = 'world';
+  let mode: 'object' | 'world' | 'pour' = 'world';
   let startX = 0, startY = 0, startAt = 0, travelled = 0;
   const toWorld = (e: PointerEvent): [number, number] => [
     e.offsetX * unitsPerPixel - input.offsetX,
@@ -88,15 +96,17 @@ async function start(gl: WebGL2RenderingContext): Promise<void> {
     startY = e.offsetY;
     startAt = performance.now();
     travelled = 0;
-    mode = world.grab(...toWorld(e)) ? 'object' : 'world';
-    canvas.classList.add('grabbing');
+    mode = tool ? 'pour' : world.grab(...toWorld(e)) ? 'object' : 'world';
+    if (tool) [pourX, pourY] = toWorld(e);
+    else canvas.classList.add('grabbing');
   });
   canvas.addEventListener('pointermove', (e) => {
     if (e.pointerId !== pointer || !world) return;
     const dx = e.offsetX - startX;
     const dy = e.offsetY - startY;
     travelled = Math.max(travelled, Math.hypot(dx, dy));
-    if (mode === 'object') world.drag(...toWorld(e));
+    if (mode === 'pour') [pourX, pourY] = toWorld(e);
+    else if (mode === 'object') world.drag(...toWorld(e));
     else input.pull(dx * unitsPerPixel, -dy * unitsPerPixel);
     if (travelled > 30) hud.learned();
   });
@@ -106,6 +116,7 @@ async function start(gl: WebGL2RenderingContext): Promise<void> {
     canvas.classList.remove('grabbing');
     world?.release();
     input.letGo();
+    if (mode === 'pour') return hud.learned();
     if (e.type === 'pointerup' && travelled < 6 && performance.now() - startAt < 300) {
       world?.tap(...toWorld(e));
     }
@@ -145,6 +156,7 @@ async function start(gl: WebGL2RenderingContext): Promise<void> {
     debt = Math.min(debt + dt, STEP * MAX_STEPS);
     while (debt >= STEP) {
       input.step(STEP);
+      if (tool && mode === 'pour' && pointer !== -1) world.pour(tool, pourX, pourY, STEP);
       world.step(STEP, input.motion);
       debt -= STEP;
       time += STEP;

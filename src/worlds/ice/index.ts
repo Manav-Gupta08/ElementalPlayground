@@ -3,12 +3,13 @@ import {
   type GL, type Program, type Target, FULLSCREEN_VS, QuadBatch, bindTarget, bindTexture, createProgram,
   deleteTarget,
 } from '../../engine/gl';
+import { Mix } from '../../engine/mix';
 import { bakeNoise } from '../../engine/noise';
 import { P, P_STRIDE, Particles } from '../../engine/particles';
 import { type Atlas, buildAtlas } from '../../engine/shapes';
 import { Splashes } from '../../engine/splashes';
 import { LiquidSurface } from '../../engine/surface';
-import type { Frame, Motion, Status, World, WorldDef } from '../../engine/world';
+import type { Frame, Matter, Motion, Status, World, WorldDef } from '../../engine/world';
 import { BIT, BIT_FS, BIT_VS, BODY_FS, FROST_FS, SCENE_FS } from './shaders';
 
 const FONT = '"Dela Gothic One"';
@@ -57,6 +58,7 @@ class IceWorld implements World {
   private bit: Program;
   private glass: Program;
   private noise: Target;
+  private mix: Mix;
   private vao: WebGLVertexArrayObject;
   private bits: QuadBatch;
 
@@ -72,6 +74,14 @@ class IceWorld implements World {
     this.vao = gl.createVertexArray()!;
     this.bits = new QuadBatch(gl, this.snow.capacity + this.bubbles.capacity + this.chips.capacity, 2);
     this.noise = bakeNoise(gl);
+    this.mix = new Mix(gl, {
+      surface: this.liquid, bodies: this.floaters.bodies, noise: this.noise, type: 'sea',
+      light: [0.86, 0.74, 0.92], wind: () => this.wind,
+      touch: (kind, col, r) => {
+        if (kind === 'lava') this.thaw(col, r);
+        return false;
+      },
+    });
   }
 
   resize(width: number): void {
@@ -80,6 +90,7 @@ class IceWorld implements World {
     this.width = width;
     this.liquid.resize(width, 0, this.ice);
     this.grip = new Float32Array(this.liquid.n);
+    this.mix.resize();
     this.floaters.resize(width);
     if (first) {
       for (let i = 0; i < width * 7; i++) this.flake(rand(0, width), rand(REST, 10.5));
@@ -119,6 +130,8 @@ class IceWorld implements World {
     const loose = 1 - Math.min(1, this.ice * 1.15) * 0.85;
     const ax = motion.ax * loose + this.wind * 0.16;
     const ay = motion.ay * loose;
+    this.mix.step(dt, motion.ax, motion.energy);
+    this.floaters.sim.ground = this.mix.footing;
     this.floaters.sim.step(dt, ax * 0.55, ay * 0.7, 2, grip);
     liquid.step(dt, ax * 0.5, ay * 0.6, 0.3 + this.ice * this.ice * 7, 0.22 + this.ice * 0.5);
     this.freeze(dt);
@@ -151,14 +164,27 @@ class IceWorld implements World {
     this.wind = -this.storm * (17 + Math.sin(this.time * 2.3) * 7 + Math.sin(this.time * 5.1) * 4);
     const cold = Math.max(this.ice * 0.62, this.storm);
     this.chill += (cold - this.chill) * dt * 0.8;
-    const frost = Math.max(this.ice * 0.36, this.storm * 0.95, this.snap > 0 ? 0.9 : 0) * (1 - energy * 0.6);
+    const frost = Math.max(this.ice * 0.36, this.storm * 0.95, this.snap > 0 ? 0.9 : 0) * (1 - energy * 0.6) * (1 - this.mix.hot);
     this.frost += (frost - this.frost) * dt * (frost > this.frost ? 0.8 : 0.45);
+  }
+
+  /** Lava burns a hole in the ice, and churns the water white. */
+  private thaw(col: number, r: number): void {
+    const { a, b, n } = this.liquid;
+    const reach = Math.ceil((r * 6) / this.liquid.dx);
+    if (b[col] > 0.4 && Math.random() < 0.5) this.chip(col * this.liquid.dx, 1, 5);
+    for (let i = Math.max(0, col - reach), e = Math.min(n - 1, col + reach); i <= e; i++) {
+      const k = 1 - Math.abs(i - col) / (reach + 1);
+      b[i] *= 1 - k * Math.min(0.9, r * 5);
+      a[i] = Math.min(1, a[i] + k * r * 1.6);
+    }
   }
 
   /** Ice starts at the edges and around the letters, then spreads as a front. */
   private freeze(dt: number): void {
     const { liquid } = this;
-    const { n, dx, a, b, vx, vy } = liquid;
+    const { n, dx, h, bed, a, b, vx, vy } = liquid;
+    const { mix } = this;
     const still = this.quiet > PATIENCE;
     const fast = this.snap > 0 ? 3.2 : 1;
     if (still) {
@@ -183,6 +209,9 @@ class IceWorld implements World {
       if (still) ice += Math.min(0.24, spread * dt) * (pb + b[j] - 2 * curB) + curB * (1 - curB) * 1.25 * fast * dt;
       // Broken ice melts back, and rough water grinds down thin ice.
       else ice -= curB * (curB < 0.5 ? 0.10 + Math.min(1.5, churn * 0.12) : 0) * dt;
+      // Warm water over fresh lava won't freeze, and dry land has nothing to freeze.
+      if (mix.heat[i] > 0.05) ice *= 1 - Math.min(1, dt * 5 * mix.heat[i] * Math.min(1, mix.melt[i] * 4 + mix.rock[i]));
+      if (h[i] - bed[i] < 0.05) ice = foam = 0;
       a[i] = Math.min(1, Math.max(0, foam));
       b[i] = Math.min(1, Math.max(0, ice));
       pa = curA;
@@ -371,6 +400,7 @@ class IceWorld implements World {
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
+    this.mix.drawGround(f);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(body.handle);
@@ -392,6 +422,7 @@ class IceWorld implements World {
     this.bits.count = at;
     this.bits.draw();
 
+    this.mix.drawAir(f);
     if (this.frost > 0.02) {
       gl.useProgram(glass.handle);
       gl.uniform2f(glass.u.view, f.width, f.height);
@@ -442,10 +473,16 @@ class IceWorld implements World {
     liquid.impulse(x, 0.5, 1.6);
   }
 
+  pour(kind: Matter, x: number, y: number, dt: number): void {
+    this.mix.pour(kind, x, y, dt);
+  }
+
   status(): Status {
-    const t = Math.round(3 - this.chill * 27);
+    const t = Math.round(3 - this.chill * 27 + this.mix.hot * 46);
     const label =
       this.blizzard > 0 ? 'Blizzard' :
+      this.mix.hot > 0.12 ? 'Boiling' :
+      this.mix.island > 0.12 ? 'New island' :
       this.snap > 0 && this.ice < 0.9 ? 'Flash freezing' :
       this.broke > 0 ? 'Shattered' :
       this.charge > 0.6 ? 'Storm coming' :
@@ -464,6 +501,7 @@ class IceWorld implements World {
     this.liquid.dispose();
     this.floaters.dispose();
     this.splashes.dispose();
+    this.mix.dispose();
     this.bits.dispose();
     deleteTarget(gl, this.noise);
     gl.deleteTexture(this.atlas.tex);
@@ -477,6 +515,7 @@ export const ice: WorldDef = {
   name: 'Ice',
   accent: '#7cc8f0',
   tapHint: 'Tap to break through',
+  pours: ['lava', 'sand', 'leaves'],
   description: 'A cold sea at dusk with icebergs behind it, and letters carved from ice floating in it',
   async create(gl) {
     await document.fonts.load(`100px ${FONT}`, WORD);
