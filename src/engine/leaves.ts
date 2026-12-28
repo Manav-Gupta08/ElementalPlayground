@@ -3,7 +3,7 @@ import { type GL, type Program, QUAD_CORNER, QuadBatch, createProgram } from './
 import type { LiquidSurface } from './surface';
 import type { Frame } from './world';
 
-const LEAF_VS = `#version 300 es
+export const LEAF_VS = `#version 300 es
 layout(location = 0) in vec4 a; layout(location = 1) in vec4 b;
 uniform vec2 view, offset; uniform float pixel;
 out vec2 q; flat out vec4 k; flat out float wide;
@@ -50,22 +50,34 @@ vec3 autumn(float t) {
   return mix(c, vec3(.22, .095, .045), smoothstep(.82, 1., t));
 }`;
 
-const LEAF_FS = `#version 300 es
+/** Leaf kinds are 0..1. This one draws the twig they hang from. */
+export const LEAF_STEM = 2;
+
+export const LEAF_FS = `#version 300 es
 precision highp float;
 in vec2 q; flat in vec4 k; flat in float wide; out vec4 o;
 uniform float light;
 ${LEAF_SHAPE}
 ${AUTUMN}
 void main() {
+  if (k.w > 1.5) {
+    // A twig: thinner towards its tip.
+    float half_ = .10 + .14 * k.y, soft = fwidth(q.y), d = abs(q.y);
+    float cover = smoothstep(half_ + soft, half_ - soft, d);
+    if (cover < .02) discard;
+    o = vec4(vec3(.110, .070, .045) * (1.3 - d / half_ * .7) * light * k.z * cover, cover);
+    return;
+  }
   vec2 l = leafShape(q, k.w);
   float px = fwidth(l.x) + .01;
   float a = smoothstep(-px, px, l.x);
   if (a < .02) discard;
   // Browner towards the rim, paler along the veins.
-  vec3 c = mix(autumn(min(k.y + .20, 1.)), autumn(k.y), smoothstep(0., .20, l.x));
-  c *= .72 + .34 * smoothstep(0., .13, l.y);
-  c += autumn(k.y * .5) * smoothstep(.035, .0, l.y) * .30;
-  c *= (.80 + .34 * q.y * wide) * light * k.z * 1.12;
+  vec3 c = mix(autumn(min(k.y + .10, 1.)), autumn(k.y), smoothstep(0., .22, l.x));
+  c *= .86 + .16 * smoothstep(0., .13, l.y);
+  c += autumn(k.y * .8) * smoothstep(.035, .0, l.y) * .10;
+  // Each half is cupped, so one side of the rib is always brighter than the other.
+  c *= (.88 + .26 * q.y * wide + .20 * smoothstep(-.05, .05, q.y) + .14 * q.x) * light * k.z;
   o = vec4(c * a, a);
 }`;
 

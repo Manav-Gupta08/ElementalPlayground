@@ -1,4 +1,5 @@
 import { QUAD_CORNER } from '../../engine/gl';
+import { SHADE_AT } from '../../engine/floaters';
 import { AUTUMN } from '../../engine/leaves';
 import { SURFACE_AT } from '../../engine/surface';
 
@@ -16,7 +17,7 @@ vec3 sky(vec2 p) {
   float d = length((p - sunAt()) * vec2(.8, 1.));
   vec3 day = mix(vec3(.74, .40, .13), vec3(.26, .33, .27), smoothstep(.3, 5.0, up));
   // On a narrow screen the glow would fill the view.
-  day += vec3(1.25, .62, .18) * mix(.5, 1., smoothstep(5., 14., view.x)) * exp(-d * .72) + vec3(5., 3.3, 1.5) * exp(-d * d * 6.);
+  day += vec3(1.25, .62, .18) * mix(.45, .80, smoothstep(5., 14., view.x)) * exp(-d * .72) + vec3(5., 3.3, 1.5) * exp(-d * d * 6.);
   vec3 eve = mix(vec3(.20, .30, .30), vec3(.030, .070, .125), smoothstep(.0, 5.5, up));
   eve += vec3(.42, .26, .16) * exp(-d * .8) * .55;
   return mix(day, eve, dusk) * (1. - gale * .25);
@@ -36,9 +37,10 @@ float px;
 /** Leaves hanging in the air. rgb: colour before light, a: cover. Denser means more of them. */
 vec4 spray(vec2 q, float tile, float dense, float tone) {
   // The level is worked out here because this runs inside branches.
-  vec4 f = textureLod(leaves, q / tile, log2(max(1024. * px / tile, 1.)));
+  vec4 f = textureLod(leaves, q / tile, log2(max(1024. * px / tile, 1.)) + .7);
   f.rgb /= max(f.a, .01);
-  float on = f.a * smoothstep(-.015, .035, dense - f.b);
+  // Far enough back to be a little out of focus.
+  float on = smoothstep(.05, .95, f.a) * smoothstep(-.045, .075, dense - f.b);
   return vec4(autumn(clamp(tone + (f.g - .5) * .42, .0, .95)) * f.r * 1.9, on);
 }
 
@@ -175,6 +177,7 @@ precision highp float;
 in vec2 uv; out vec4 o;
 uniform sampler2D wood, leaves;
 ${HEADER}
+${SHADE_AT}
 void main() {
   vec2 raw = uv * view, p = raw - offset;
   float tx = 1. / float(textureSize(surf, 0).x);
@@ -187,7 +190,9 @@ void main() {
   float l = surfaceAt(p.x / view.x - tx).r;
   float r = surfaceAt(p.x / view.x + tx).r;
   float slope = (r - l) / (2. * tx * view.x);
-  float dd = (rest + s.r - p.y) / sqrt(1. + slope * slope);
+  float dd = rest + s.r - p.y;
+  // A steep face is nearer than what's straight up, but only close to it.
+  dd /= sqrt(1. + slope * slope * exp(-max(dd, 0.) * .9));
   float inside = smoothstep(-px, px, dd);
   vec3 c = vec3(0);
   if (inside < 1.) c = texture(wood, uv).rgb;
@@ -220,9 +225,12 @@ void main() {
     }
     // Roots thread down from the trees, thinner the deeper they go.
     vec2 rq = vec2(q.x * .085 + (n.g - .5) * .06, q.y * .034 + n.r * .05);
-    float rn = texture(noise, rq + .2).r - .5;
-    // Divided by how fast it changes, so a root keeps its width where the noise is flat.
-    float run = abs(rn) * px / max(length(vec2(dFdx(rn), dFdy(rn))), 1e-5);
+    float rn = texture(noise, rq + .2).r - .5, run = 1.;
+    if (abs(rn) < .07) {
+      // Divided by how fast it changes, so a root keeps its width where the noise is flat.
+      vec2 grow = vec2(texture(noise, rq + vec2(.204, .2)).r, texture(noise, rq + vec2(.2, .204)).r) - .5 - rn;
+      run = abs(rn) / max(length(grow / .004 * vec2(.085, .034)), .02);
+    }
     float thick = .058 * exp(-dd * .40) * smoothstep(.05, .4, dd) + .004;
     float root = smoothstep(thick, thick * .6, run) * smoothstep(.10, .3, dd);
     c2 = mix(c2, vec3(.27, .155, .082) * (.55 + fine * .8) * (1.25 - min(run / thick, 1.) * .8), root * .92);
@@ -251,6 +259,11 @@ void main() {
 
     // Sun from the right, evening from everywhere.
     float sun = clamp(.72 - slope * .8, .25, 1.35);
+    if (dd < 1.4) {
+      float dark = shadeAt(p + vec2(0, dd), vec2(1.5, 1.5)) * exp(-dd * 1.5);
+      sun *= 1. - dark * .8;
+      c2 *= 1. - dark * .55;
+    }
     c2 += mix(vec3(1.1, .56, .17), vec3(.12, .20, .22), dusk) * exp(-dd * 17.) * sun * .34;
     c2 *= mix(1.35, .72, dusk);
     c = mix(c, c2, inside);
@@ -353,16 +366,22 @@ void main() {
   float bevel = 1. - smoothstep(0., .050, d);
   vec2 face = -turn(grad);
 
-  // A slab sawn from a trunk: rings around an off-centre heart, stretched into long grain.
-  vec2 heart = q - vec2(info.w - .5, -.75 - info.w * .4);
-  float ring = length(heart * vec2(1., .42)) * k * 2.1 + (rough - .5) * .55 + texture(noise, su * .5).g * 1.1;
-  float saw = fract(ring * 2.2);
-  float band = smoothstep(0., .72, saw) * smoothstep(1., .90, saw);
-  float fibre = texture(noise, vec2(ring * .30, dot(normalize(heart), vec2(1., 0)) * .22)).g;
-  vec3 wood = mix(vec3(.56, .295, .125), vec3(.27, .115, .045), band * .75);
-  wood *= .62 + fibre * .78;
+  // A plank: long grain that flows round a knot.
+  vec2 knot = vec2(info.w - .5, fract(info.w * 7.3) - .5) * .62;
+  vec2 kv = (q - knot) * vec2(1., 1.9);
+  float kd = length(kv);
+  vec2 g = q * k + info.w * 13.;
+  float wave = texture(noise, su * vec2(.42, .30)).g - .5;
+  float gy = g.y + wave * .55 + sign(kv.y) * exp(-kd * kd * 60.) * .16;
+  float band = smoothstep(.36, .66, texture(noise, vec2(g.x * .012, gy * .30)).r);
+  float fibre = texture(noise, vec2(g.x * .045, gy * 1.15)).g;
+  float pore = texture(noise, vec2(g.x * .11, gy * 3.1)).r;
+  vec3 wood = mix(vec3(.60, .335, .150), vec3(.33, .150, .062), band);
+  wood *= (.70 + fibre * .62) * (.84 + pore * .34);
+  float ring = sin(kd * 95. + wave * 5.) * .5 + .5;
+  wood = mix(wood, vec3(.17, .070, .030) * (.65 + ring * .7), smoothstep(.085, .045, kd + (rough - .5) * .03));
   // Weather splits run with the grain.
-  float split = smoothstep(.030, .0, abs(texture(noise, su * vec2(.85, .22) + .3).r - .5)) * smoothstep(.5, .68, texture(noise, su * .9).g);
+  float split = smoothstep(.022, .0, abs(texture(noise, vec2(g.x * .030, gy * .42) + .3).r - .5)) * smoothstep(.5, .68, texture(noise, su * .9).g);
   wood *= 1. - split * .75;
   // Bark clings to the rim.
   float rim = smoothstep(.034, .018, d + (rough - .5) * .030);
@@ -371,7 +390,7 @@ void main() {
   vec3 c = mix(wood, bark, rim);
 
   vec2 relief = rough - vec2(texture(noise, su * 1.7 + vec2(.01, 0)).r, texture(noise, su * 1.7 + vec2(0, .01)).r);
-  vec3 n = normalize(vec3(face * bevel * 1.1 + turn(relief) * 6. + turn(vec2(band - .5, 0.)) * .16, .85));
+  vec3 n = normalize(vec3(face * bevel * 1.1 + turn(relief) * 2.2 + turn(vec2(0., fibre - .5)) * .45, .85));
   vec2 to = sunAt() + vec2(0, 1.5) - world;
   float sun = max(0., dot(n, normalize(vec3(to * .35, 1.1))));
   float air = max(0., dot(n, normalize(vec3(-.2, .85, .5))));

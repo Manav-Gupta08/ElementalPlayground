@@ -15,6 +15,7 @@ import {
   type Frame, type Matter, type Motion, type Status, type World, type WorldDef, VIEW_HEIGHT,
 } from '../../engine/world';
 import { Birds } from './birds';
+import { Boughs } from './boughs';
 import {
   BIRD_FS, BIRD_VS, BODY_FS, FLY_FS, FLY_VS, FRINGE_FS, SCENE_FS, WOOD_FS,
 } from './shaders';
@@ -60,6 +61,7 @@ class ForestWorld implements World {
   /** Two whirlwinds that wander about in the gale: x, y, direction. */
   private whirl = [[0, 0, 1], [0, 0, -1]];
 
+  private boughs: Boughs;
   private wood: Backdrop;
   private foliage: WebGLTexture;
   private scene: Program;
@@ -80,6 +82,7 @@ class ForestWorld implements World {
     this.surface = { tex: this.ground.tex, rest: REST };
     this.leaves = new Leaves(gl, 760);
     this.floaters = new Floaters(gl, this.ground, atlas, WORD.length, { letters: 0.14, rocks: 0.4, rise: 0.29 });
+    this.boughs = new Boughs(gl);
     this.wood = new Backdrop(gl, WOOD_FS);
     this.scene = createProgram(gl, FULLSCREEN_VS, SCENE_FS);
     this.body = createProgram(gl, BODY_VS, BODY_FS);
@@ -108,6 +111,7 @@ class ForestWorld implements World {
     this.grip = new Float32Array(ground.n);
     this.hold = new Float32Array(ground.n);
     this.floaters.resize(width);
+    this.boughs.resize(width);
     this.birds.resize(width, this.floaters.bodies[0].scale);
     if (!first) return;
     // Rolling ground, with the average kept at the resting height.
@@ -307,6 +311,7 @@ class ForestWorld implements World {
       if (h < low) low = h;
       if (h > high) high = h;
     }
+    const shade = this.floaters.shadow(f);
     const back = wood.render(f, (p) => {
       gl.uniform1f(p.u.low, low + f.offsetY - 0.2);
       this.view(p, f);
@@ -319,6 +324,7 @@ class ForestWorld implements World {
     this.view(scene, f);
     bindTexture(gl, 2, back, scene.u.wood);
     bindTexture(gl, 3, this.foliage, scene.u.leaves);
+    bindTexture(gl, 4, shade, scene.u.shade);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     gl.enable(gl.BLEND);
@@ -343,6 +349,7 @@ class ForestWorld implements World {
     this.mix.drawGround(f);
     this.leaves.draw(f, 1.15 - this.dusk * 0.81);
     this.drawBirds(f, bird);
+    this.boughs.draw(f, 1.0 - this.dusk * 0.78, this.canopy, this.gust);
     this.mix.drawAir(f);
 
     gl.blendFunc(gl.ONE, gl.ONE);
@@ -461,6 +468,7 @@ class ForestWorld implements World {
     this.ground.dispose();
     this.floaters.dispose();
     this.mix.dispose();
+    this.boughs.dispose();
     [this.leaves, this.birdBatch, this.flyBatch].forEach((b) => b.dispose());
     deleteTarget(gl, this.noise);
     this.wood.dispose();
