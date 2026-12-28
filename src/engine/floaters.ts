@@ -1,7 +1,11 @@
 import { type Body, BodySim, createBody, scaleBody } from './bodies';
-import { type GL, QUAD_CORNER, QuadBatch } from './gl';
+import {
+  type GL, type Program, type Target, QUAD_CORNER, QuadBatch, bindTarget, bindTexture, createProgram, createTarget,
+  deleteTarget,
+} from './gl';
 import type { Atlas, ShapeSource } from './shapes';
 import type { LiquidSurface } from './surface';
+import type { Frame } from './world';
 
 /** Loose lumps that float around the letters. */
 export const ROCKS: ShapeSource[] = [
@@ -33,20 +37,38 @@ void main() {
   gl_Position = vec4((world + offset) / view * 2. - 1., 0, 1);
 }`;
 
+const SHADE_FS = `#version 300 es
+precision mediump float;
+in vec2 cellPos; out vec4 o;
+uniform sampler2D atlas;
+void main() { o = vec4(smoothstep(.44, .56, texture(atlas, cellPos).r)); }`;
+
+/** How much of the light coming from `way` is blocked by floating things on its way to a point. Needs `view` and `offset`. */
+export const SHADE_AT = `
+uniform sampler2D shade;
+float shadeAt(vec2 p, vec2 way) {
+  float s = 0.;
+  for (int i = 0; i < 6; i++) s += texture(shade, (p + offset + way * (float(i) + .5) / 6.) / view).r * (1. - float(i) * .12);
+  return min(s / 3.4, 1.);
+}`;
+
 /** A word and a few rocks, floating. Sized to fit whatever the screen allows. */
 export class Floaters {
   readonly sim: BodySim;
   readonly bodies: Body[];
   private batch: QuadBatch;
+  private outline: Program;
+  private shade: Target | null = null;
 
   constructor(
-    gl: GL, private liquid: LiquidSurface, private atlas: Atlas, private letters: number,
+    private gl: GL, private liquid: LiquidSurface, private atlas: Atlas, private letters: number,
     /** Below 1 floats. `rise` is how far up the letters start, as a share of their size. */
     private density: { letters: number; rocks: number; rise?: number },
   ) {
     this.sim = new BodySim(liquid);
     this.bodies = this.sim.bodies;
     this.batch = new QuadBatch(gl, 32, 2);
+    this.outline = createProgram(gl, BODY_VS, SHADE_FS);
   }
 
   resize(width: number): void {
@@ -80,6 +102,29 @@ export class Floaters {
     });
   }
 
+  /** Outlines in a small texture, for casting shadows. Blurry on purpose. */
+  shadow(f: Frame): WebGLTexture {
+    const { gl, outline } = this;
+    const w = Math.round(f.target.w / 6);
+    const h = Math.round(f.target.h / 6);
+    if (this.shade?.w !== w || this.shade.h !== h) {
+      deleteTarget(gl, this.shade);
+      this.shade = createTarget(gl, w, h, undefined, true);
+    }
+    bindTarget(gl, this.shade);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(outline.handle);
+    gl.uniform2f(outline.u.view, f.width, f.height);
+    gl.uniform2f(outline.u.offset, f.offsetX, f.offsetY);
+    gl.uniform1f(outline.u.cells, this.atlas.count);
+    bindTexture(gl, 2, this.atlas.tex, outline.u.atlas);
+    this.draw();
+    gl.disable(gl.BLEND);
+    return this.shade.tex;
+  }
+
   draw(): void {
     const out = this.batch.data;
     this.bodies.forEach((b, i) => {
@@ -103,5 +148,7 @@ export class Floaters {
 
   dispose(): void {
     this.batch.dispose();
+    deleteTarget(this.gl, this.shade);
+    this.gl.deleteProgram(this.outline.handle);
   }
 }

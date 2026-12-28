@@ -275,8 +275,9 @@ class IceWorld implements World {
       if (Math.random() > Math.min(9, up - limit) * dt * dx * 9 * wall) continue;
       this.splashes.add(
         (i + Math.random()) * dx, h[i], vx[i] * 0.8 + rand(-1.4, 1.4), Math.min(12, up * rand(0.6, 1.15)),
-        rand(0.03, 0.12), 1,
+        rand(0.025, 0.095), 1,
       );
+      for (let k = 0; k < 3; k++) this.mist((i + rand(-1, 2)) * dx, h[i], vx[i] + rand(-1.6, 1.6), up * rand(0.5, 1.3));
       if (Math.random() < 0.35) this.bubble(i * dx, h[i] - rand(0.2, 0.9), rand(-0.6, 0.6), rand(-2, 0));
     }
     for (const body of this.floaters.bodies) {
@@ -284,7 +285,8 @@ class IceWorld implements World {
       const x = body.impactX;
       const y = liquid.heightAt(x);
       const s = Math.random() < 0.5 ? -1 : 1;
-      this.splashes.add(x + s * 0.2, y, s * rand(1, 4), body.impact * rand(0.4, 0.85), rand(0.04, 0.13), 1);
+      this.splashes.add(x + s * 0.2, y, s * rand(1, 4), body.impact * rand(0.4, 0.85), rand(0.03, 0.11), 1);
+      for (let k = 0; k < 6; k++) this.mist(x + rand(-0.4, 0.4), y, rand(-3, 3), body.impact * rand(0.3, 0.9));
       this.bubble(x + rand(-0.4, 0.4), y - rand(0.3, 1.2), rand(-0.5, 0.5), -body.impact * 0.3);
       // Thrown hard enough, a letter goes straight through the sheet.
       if (liquid.b[liquid.index(x)] > 0.4) {
@@ -302,6 +304,11 @@ class IceWorld implements World {
 
   private bubble(x: number, y: number, vx: number, vy: number): void {
     this.bubbles.add(x, Math.max(0.1, y), vx, vy, rand(0.022, 0.085), BIT.bubble, rand(3, 7));
+  }
+
+  /** Spray too fine to be drops. The wind takes it like snow. */
+  private mist(x: number, y: number, vx: number, vy: number): void {
+    this.snow.add(x, y + 0.03, vx, Math.min(11, vy), rand(0.010, 0.026), BIT.snow, rand(0.4, 1.0));
   }
 
   private flake(x: number, y: number): void {
@@ -397,6 +404,7 @@ class IceWorld implements World {
     const { gl, liquid, scene, body, bit, glass } = this;
     liquid.upload();
     const goo = this.splashes.render(f);
+    const shade = this.floaters.shadow(f);
     const back = this.back.render(f, (p) => {
       this.view(p, f);
       gl.uniform1f(p.u.aurora, this.aurora);
@@ -410,6 +418,7 @@ class IceWorld implements World {
     gl.uniform1f(scene.u.stress, Math.min(1, this.stress));
     gl.uniform1f(scene.u.flash, this.flash);
     bindTexture(gl, 3, back, scene.u.back);
+    bindTexture(gl, 4, shade, scene.u.shade);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -419,6 +428,7 @@ class IceWorld implements World {
     gl.useProgram(body.handle);
     this.view(body, f);
     bindTexture(gl, 2, this.atlas.tex, body.u.atlas);
+    bindTexture(gl, 3, back, body.u.back);
     gl.uniform1f(body.u.flash, this.flash);
     gl.uniform1f(body.u.cells, this.atlas.count);
     this.floaters.draw();

@@ -1,4 +1,5 @@
 import { QUAD_CORNER } from '../../engine/gl';
+import { SHADE_AT } from '../../engine/floaters';
 import { SURFACE_AT } from '../../engine/surface';
 
 const SCENE_HEADER = `
@@ -109,6 +110,7 @@ in vec2 uv; out vec4 o;
 ${SCENE_HEADER}
 uniform sampler2D goo, back;
 uniform float stress, flash;
+${SHADE_AT}
 ${SKY}
 ${HORIZON}
 float h1(float n) { return fract(sin(n * 78.233) * 43758.545); }
@@ -150,7 +152,9 @@ vec3 seaTop(vec2 raw, float ice) {
 
 /** Looking into the sea. dd is depth below the surface. */
 vec3 water(vec2 p, vec2 raw, float dd, float ice, float foam, float slope) {
-  float lid = 1. - ice * .45;
+  // Things in the water stand in the light's way and leave long shadows below them.
+  float dark = shadeAt(p, vec2(1.35, 2.45));
+  float lid = (1. - ice * .45) * (1. - dark * .80);
   vec2 q = raw - offset * .55;
   // Down deep the light stays put. Only the upper water moves with the waves.
   float still = rest - p.y, skin = dd;
@@ -158,6 +162,7 @@ vec3 water(vec2 p, vec2 raw, float dd, float ice, float foam, float slope) {
   q.x += clamp(slope, -1.5, 1.5) * .22 * exp(-dd * .8);
   // Clear near the top, then the red goes, then the green.
   vec3 c = vec3(.003, .022, .062) + vec3(.012, .105, .150) * exp(-dd * .36) + vec3(.034, .175, .175) * exp(-dd * .80);
+  c *= 1. - dark * .34;
   // Undersides of the icebergs, soft with distance.
   float k = texture(noise, vec2(q.x * .030 + .3, .37)).r;
   float body = smoothstep(.75, -.75, dd - (k - .36) * 9.);
@@ -275,7 +280,7 @@ export const BODY_FS = `#version 300 es
 precision highp float;
 in vec2 q; in vec2 cellPos; in vec2 world;
 flat in vec4 info; flat in vec2 rot;
-uniform sampler2D atlas;
+uniform sampler2D atlas, back;
 ${SCENE_HEADER}
 uniform float cells, flash;
 out vec4 o;
@@ -300,9 +305,9 @@ void main() {
   vec2 su = q * max(scale, 2.6) * .11 + info.w * 7.;
   float rough = texture(noise, su * 1.4).r;
   float d = sd(vec2(0)) + (rough - .5) * .014;
-  vec2 back = unturn(vec2(.022, .055));
+  vec2 sweep = unturn(vec2(.022, .055));
   float deep = d;
-  for (int i = 1; i <= 7; i++) deep = max(deep, sd(back * float(i) / 7.) - .003);
+  for (int i = 1; i <= 7; i++) deep = max(deep, sd(sweep * float(i) / 7.) - .003);
   float cover = smoothstep(-px, px * .5, deep);
   if (cover <= .003) discard;
   float front = smoothstep(-px, px * .5, d);
@@ -317,20 +322,31 @@ void main() {
 
   // Clear at the rim, glacier blue in the thick of it.
   float core = smoothstep(0., .13, d);
-  vec3 seen = sky(world + n.xy * 2.2);
-  vec3 c = mix(seen * .75 + vec3(.10, .20, .26), vec3(.035, .235, .40), core * .72);
-  c *= .70 + pit * .55;
+  // You see through it: the view behind, bent, and split a little into colours at the rim.
+  vec2 bent = n.xy * vec2(.045, .075), at = (world + offset) / view;
+  float low = (rest + .72) / view.y;
+  vec2 a1 = at - bent, a2 = at - bent * 1.35;
+  vec3 seen = vec3(texture(back, vec2(a2.x, max(a2.y, low))).r, texture(back, vec2(a1.x, max(a1.y, low))).gb);
+  // Light is lost on the way through, red first.
+  vec3 c = seen * mix(vec3(.78, .90, .98), vec3(.17, .46, .66), core) + vec3(.006, .070, .115) * core;
+  c *= .80 + pit * .36;
+  // Cloudy veins and trapped air, denser in the heart.
+  float milk = smoothstep(.44, .74, rough * .55 + texture(noise, su * .8 + .2).g * .55) * core;
+  c = mix(c, vec3(.36, .55, .70), milk * .22);
   // Fractures at two depths, so they slide past each other as it turns.
   vec2 par = turn(vec2(.0, .035));
   float c1 = exp(-texture(noise, su * .62 + (rough - .5) * .02).b * 60.);
   float c2 = exp(-texture(noise, su * .95 + .37 + par).b * 46.);
-  c += vec3(.55, .78, .90) * (c1 * .60 + c2 * .24);
+  c += vec3(.55, .78, .90) * (c1 * .50 + c2 * .20);
   c += vec3(.5, .65, .72) * smoothstep(.60, .72, texture(noise, su * 5.2).r) * .22;
   // Low sun from behind on the right, cold sky from above.
   float sun = pow(max(0., dot(n, normalize(vec3(.75, .12, .45)))), 5.);
   float top = max(0., dot(n, normalize(vec3(-.25, .9, .35))));
-  c += vec3(1.25, .56, .32) * sun * (.30 + bevel * .85) * (1. - storm * .8);
-  c += vec3(.26, .38, .55) * top * top * .85;
+  c += vec3(1.25, .56, .32) * sun * (.12 + bevel * .85) * (1. - storm * .8);
+  c += vec3(.26, .38, .55) * top * top * .42;
+  // Wet shine: small, hard highlights.
+  float shine = pow(max(dot(n, normalize(vec3(.42, .62, .66))), 0.), 60.);
+  c += vec3(1.5, 1.25, 1.15) * shine * (1. - storm * .7);
   c += vec3(.50, .72, .84) * exp(-abs(d - .012) * 85.) * .34;
   vec3 side = mix(vec3(.018, .10, .19), vec3(.06, .25, .36), rough);
   c = mix(side, c, front);
