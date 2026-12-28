@@ -114,7 +114,9 @@ void main() {
   float l = surfaceAt(p.x / view.x - tx).r;
   float r = surfaceAt(p.x / view.x + tx).r;
   float slope = (r - l) / (2. * tx * view.x);
-  float depth = (rest + s.r - p.y) / sqrt(1. + slope * slope);
+  float depth = rest + s.r - p.y;
+  // A steep face is nearer than what's straight up, but only close to it.
+  depth /= sqrt(1. + slope * slope * exp(-max(depth, 0.) * .9));
   // A cooled skin is lumpy; molten rock is smooth.
   depth += (texture(noise, vec2((p.x - s.g) * .16, .31)).r - .5) * .30 * s.a;
   vec2 g = texture(goo, uv).rg;
@@ -139,7 +141,8 @@ void main() {
     float dd = max(depth, 0.);
     vec2 q = vec2(p.x - s.g * exp(-dd * .25), p.y - s.r * exp(-dd * .4));
     // Slow, folding currents: each layer of noise is carried along by the one below it.
-    vec2 n0 = texture(noise, q * vec2(.021, .027) + time * vec2(.0011, -.0017)).rg - .5;
+    // Two layers drifting apart make it churn and fold rather than just slide past.
+    vec2 n0 = (texture(noise, q * vec2(.021, .027) + time * vec2(.0034, -.0020)).rg + texture(noise, q * vec2(.026, .022) + .4 - time * vec2(.0030, .0024)).gr - 1.) * .72;
     vec2 n1 = texture(noise, q * vec2(.042, .056) + n0 * .34 + vec2(time * .0028, -time * .0052)).rg;
     float n2 = texture(noise, q * vec2(.070, .105) + (n1 - .5) * .62 + n0 * .3 + vec2(0, -time * .0095)).r;
     float n3 = texture(noise, q * vec2(.20, .27) + (n1 - .5) * .85 - vec2(time * .006, time * .013)).g;
