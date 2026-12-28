@@ -19,37 +19,53 @@ void main() {
   gl_Position = vec4((a.xy + r + offset) / view * 2. - 1., 0, 1);
 }`;
 
+/** Two kinds of leaf. x: distance inside the outline, y: distance from the nearest vein. */
+export const LEAF_SHAPE = `
+vec2 leafShape(vec2 q, float kind) {
+  if (kind < .55) {
+    // Beech: a pointed oval with a finely toothed edge and a stalk.
+    float x = q.x * 1.08, side = abs(q.y);
+    float half_ = .50 * pow(max(1. - x * x, 0.), .85) * (1. - x * .30) + .012 * sin(x * 46.);
+    float d = half_ - side;
+    if (x < -.72) d = max(d, .035 - side);
+    float rib = abs(fract((x + side * .75) * 3.4) - .5) * .30;
+    return vec2(d, min(side, rib + .03));
+  }
+  // Maple: five lobes, each with small points of its own.
+  vec2 c = q + vec2(.30, 0.);
+  float t = atan(c.y, c.x), r = length(c), s = abs(t);
+  float lobe = pow(abs(cos(t * 2.5)), .7);
+  float edge = (.42 + .62 * lobe * (1. - s * .17)) * smoothstep(3.0, 2.3, s) + .035 * sin(s * 24.) * lobe;
+  float d = (edge - r) * .6;
+  if (q.x < -.28) d = max(d, .032 - abs(q.y));
+  return vec2(d, abs(sin(t * 2.5)) * r * .34);
+}`;
+
+/** Colours of turning leaves, from olive through gold and rust to dark red. */
+export const AUTUMN = `
+vec3 autumn(float t) {
+  vec3 c = mix(vec3(.30, .31, .075), vec3(.72, .46, .085), smoothstep(.0, .22, t));
+  c = mix(c, vec3(.68, .26, .045), smoothstep(.22, .52, t));
+  c = mix(c, vec3(.42, .075, .032), smoothstep(.50, .80, t));
+  return mix(c, vec3(.22, .095, .045), smoothstep(.82, 1., t));
+}`;
+
 const LEAF_FS = `#version 300 es
-precision mediump float;
+precision highp float;
 in vec2 q; flat in vec4 k; flat in float wide; out vec4 o;
 uniform float light;
-vec3 autumn(float t) {
-  vec3 c = mix(vec3(.86, .56, .08), vec3(.86, .28, .035), smoothstep(.15, .5, t));
-  c = mix(c, vec3(.56, .075, .030), smoothstep(.5, .8, t));
-  return mix(c, vec3(.36, .40, .07), smoothstep(.16, .0, t));
-}
+${LEAF_SHAPE}
+${AUTUMN}
 void main() {
-  float d, vein;
-  float x = q.x * 1.05;
-  if (k.w < .62) {
-    // A plain pointed leaf with a stalk.
-    float half_ = .58 * (1. - x * x) * (1. - x * .28);
-    d = half_ - abs(q.y);
-    if (x < -.80) d = max(d, .055 - abs(q.y));
-    vein = min(abs(q.y), abs(fract((x + abs(q.y) * .8) * 3.6) - .5) * .28 + .02);
-  } else {
-    // Five lobes, like a maple.
-    float t = atan(q.y, q.x + .25), r = length(q + vec2(.25, 0));
-    float lobe = .52 + .30 * abs(cos(t * 2.5)) * (1. - abs(t) * .16) + .07 * abs(sin(t * 9.));
-    d = lobe * smoothstep(3.2, 2.4, abs(t)) - r;
-    if (q.x < -.25) d = max(d, .05 - abs(q.y));
-    vein = abs(sin(t * 2.5)) * r * .5;
-  }
-  float px = fwidth(d) + .02;
-  float a = smoothstep(-px, px, d);
+  vec2 l = leafShape(q, k.w);
+  float px = fwidth(l.x) + .01;
+  float a = smoothstep(-px, px, l.x);
   if (a < .02) discard;
-  vec3 c = autumn(k.y) * (.62 + .5 * smoothstep(0., .10, vein)) * (.75 + .35 * q.y * wide);
-  c *= light * k.z;
+  // Browner towards the rim, paler along the veins.
+  vec3 c = mix(autumn(min(k.y + .20, 1.)), autumn(k.y), smoothstep(0., .20, l.x));
+  c *= .72 + .34 * smoothstep(0., .13, l.y);
+  c += autumn(k.y * .5) * smoothstep(.035, .0, l.y) * .30;
+  c *= (.80 + .34 * q.y * wide) * light * k.z * 1.12;
   o = vec4(c * a, a);
 }`;
 

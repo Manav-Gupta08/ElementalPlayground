@@ -1,4 +1,5 @@
 import { QUAD_CORNER } from '../../engine/gl';
+import { AUTUMN } from '../../engine/leaves';
 import { SURFACE_AT } from '../../engine/surface';
 
 const HEADER = `
@@ -14,17 +15,13 @@ vec3 sky(vec2 p) {
   float up = max(p.y - rest, 0.);
   float d = length((p - sunAt()) * vec2(.8, 1.));
   vec3 day = mix(vec3(.74, .40, .13), vec3(.26, .33, .27), smoothstep(.3, 5.0, up));
-  day += vec3(1.25, .62, .18) * exp(-d * .72) + vec3(5., 3.3, 1.5) * exp(-d * d * 6.);
+  // On a narrow screen the glow would fill the view.
+  day += vec3(1.25, .62, .18) * mix(.5, 1., smoothstep(5., 14., view.x)) * exp(-d * .72) + vec3(5., 3.3, 1.5) * exp(-d * d * 6.);
   vec3 eve = mix(vec3(.20, .30, .30), vec3(.030, .070, .125), smoothstep(.0, 5.5, up));
   eve += vec3(.42, .26, .16) * exp(-d * .8) * .55;
   return mix(day, eve, dusk) * (1. - gale * .25);
 }
-/** Autumn colours, from gold to deep red. */
-vec3 autumn(float t) {
-  vec3 c = mix(vec3(.80, .50, .07), vec3(.82, .27, .035), smoothstep(.15, .5, t));
-  c = mix(c, vec3(.52, .075, .030), smoothstep(.5, .8, t));
-  return mix(c, vec3(.30, .34, .06), smoothstep(.16, .0, t));
-}`;
+${AUTUMN}`;
 
 /** The wood behind the letters. Drawn at half size: it's misty anyway, and costs a quarter as much. */
 export const WOOD_FS = `#version 300 es
@@ -32,62 +29,102 @@ precision highp float;
 in vec2 uv; out vec4 o;
 ${HEADER}
 
-/** One row of trees: trunks, a few boughs, and the leaves they carry. */
-vec4 trees(vec2 p, float w, float seed, float girth, float far) {
+uniform sampler2D leaves;
+uniform float low;
+float px;
+
+/** Leaves hanging in the air. rgb: colour before light, a: cover. Denser means more of them. */
+vec4 spray(vec2 q, float tile, float dense, float tone) {
+  // The level is worked out here because this runs inside branches.
+  vec4 f = textureLod(leaves, q / tile, log2(max(1024. * px / tile, 1.)));
+  f.rgb /= max(f.a, .01);
+  float on = f.a * smoothstep(-.015, .035, dense - f.b);
+  return vec4(autumn(clamp(tone + (f.g - .5) * .42, .0, .95)) * f.r * 1.9, on);
+}
+
+/** One row of trees: trunks, boughs, and the leaves they carry. */
+vec4 trees(vec2 p, float w, float seed, float girth, float far, float tile) {
   float y = p.y - rest;
   float sway = sin(time * (.5 + seed * .01) + p.x * .3) * (.012 + gale * .09) * max(y, 0.) * .4;
   float x = p.x + sway;
   float id = floor(x / w);
-  // Foliage hangs from above and thins out lower down.
-  vec2 lp = p + vec2(sway * 2.4, 0.);
-  float mass = texture(noise, lp * vec2(.075, .10) + seed * .31).r;
-  float fine = texture(noise, lp * vec2(.62, .74) + seed).g;
-  // Each small plate is a spray of leaves, with its own shade and a dark gap round it.
-  vec4 v = texture(noise, lp * vec2(.62, .78) + (fine - .5) * .05 + seed * .13);
-  float leaf = mass * .92 + v.b * .55 + fine * .20 + smoothstep(1.4, 6.4, y) * .44 - .42 - canopy * .30;
-  float thick = smoothstep(.40, .78, leaf);
-  leaf = smoothstep(.40, .425, leaf);
-  float tone = texture(noise, lp * vec2(.045, .05) + seed * .7).r;
-  vec3 fol = autumn(clamp((tone - .30) * 1.9 + (v.a - .5) * .42 + .02, .03, 1.));
-  fol *= (.22 + smoothstep(.0, .16, v.b) * .27) * (.55 + v.a * .7) * (1.15 - thick * .75);
-  // Backlit leaves glow.
-  float near = exp(-length((p - sunAt()) * vec2(.55, .75)) * .62);
-  fol *= mix(.95 + near * 5.5, .17, dusk);
+  // Foliage hangs from above in heavy clumps and thins out lower down.
+  vec2 lp = p + vec2(sway * 2.4, sin(time * 1.1 + p.x * 1.7) * (.010 + gale * .05));
+  vec2 cq = lp * vec2(.150, .190) + seed * .17;
+  float mass = texture(noise, lp * vec2(.060, .085) + seed * .31).r;
+  float clump = texture(noise, cq).g;
+  float dense = (mass - .5) * 1.9 + (clump - .5) * 1.5 + smoothstep(1.0, 6.4, y) * .80 - .30 - canopy * .55;
+  float tone = texture(noise, lp * vec2(.040, .045) + seed * .7).r;
+  tone = clamp((tone - .30) * 1.5, .02, .85);
+  vec2 to = sunAt() - p;
+  float near = exp(-length(to * vec2(.55, .75)) * .55);
+  // Clumps are round: bright on the side facing the light, dark underneath and within.
+  float round_ = (clump - texture(noise, cq + normalize(to + vec2(0, 2.5)) * .028).g) * 5.;
+  float body = clamp(.62 + round_, .16, 1.5) * mix(1.15, .55, smoothstep(.1, .9, dense));
+  vec4 f = dense > 0. ? spray(lp + seed, tile, dense, tone) : vec4(0);
+  vec4 g = f.a < .99 && dense > -.10 ? spray(lp * 1.31 + seed * 2.3 + 1.7, tile, dense + .10, tone + .06) : vec4(0);
+  vec3 fol = mix(g.rgb * .50, f.rgb, f.a) * body;
+  float leaf = f.a + g.a * (1. - f.a);
+  // Leaves let light through, so they burn gold towards the sun.
+  fol = fol * mix(1.05 + near * 2.6, .20, dusk) + fol * fol * near * 9. * (1. - dusk);
   vec3 air = sky(vec2(p.x, max(p.y, rest + .8))) * mix(.92, .8, dusk);
-  if (leaf > .996) return vec4(mix(fol, air, far), 1.);
-  float cover = 0., lit = 0., grain = 0.;
+  if (leaf > .99) return vec4(mix(fol, air, far), 1.);
+
+  float cover = 0., ang = 0., grain = 0., high = 0.;
   for (int k = -1; k <= 1; k++) {
     float i = id + float(k), r = h1(i + seed), r2 = h1(i * 1.9 + seed + 4.);
-    float at = (i + .25 + r * .5) * w + (r2 - .5) * .10 * y + sin(y * .8 + r * 9.) * .05;
-    float wide = girth * (.55 + r2 * .75) * (1. + .9 * exp(-max(y, 0.) * 2.4)) * (1. - y * .035);
-    float d = (x - at) / wide;
-    float t = smoothstep(1., .93, abs(d));
-    // Two boughs, each rising out to one side.
-    for (int b = 0; b < 2; b++) {
-      float s = b == 0 ? 1. : -1., from = 1.7 + h1(i * 3.1 + float(b) * 7. + seed) * 3.4;
-      float out_ = (x - at) * s, reach = 1.5 + r * 1.2;
-      float rise = from + out_ * .55 + out_ * out_ * .13;
-      float thick = wide * .30 * (1. - out_ / reach);
-      t = max(t, smoothstep(thick, thick * .55, abs(y - rise)) * step(0., out_) * step(out_, reach));
+    // Nothing of this tree reaches here.
+    float span = 2.9 * (.55 + girth * 1.3) + girth;
+    if (abs(x - (i + .25 + r * .5) * w - (r2 - .5) * .12 * y) > (y > 1.3 ? span : girth * 4.5)) continue;
+    float bow = (texture(noise, vec2(y * .035, r)).r - .5) * girth * 3.2;
+    float at = (i + .25 + r * .5) * w + (r2 - .5) * .12 * y + bow;
+    // Roots swell the foot of the trunk.
+    float foot = exp(-max(y, 0.) * 2.0);
+    float wide = girth * (.55 + r2 * .75) * (1. + foot * (1.1 + .5 * sin(r * 30. + sign(x - at) * 2.))) * (1. - y * .040);
+    float d = (x - at) / wide, soft = px * 1.6 / wide;
+    float t = smoothstep(1. + soft, 1. - soft, abs(d));
+    float tilt = d;
+    // Boughs rise out to either side, thinning and dividing as they go.
+    if (y > 1.3 && t < .99) for (int b = 0; b < 4; b++) {
+      float fb = float(b), s = mod(fb, 2.) < .5 ? 1. : -1.;
+      float from = 1.5 + h1(i * 3.1 + fb * 7. + seed) * 4.2;
+      float out_ = (x - at) * s, reach = (1.2 + h1(i * 5.3 + fb) * 1.7) * (.55 + girth * 1.3);
+      if (out_ < 0. || out_ > reach) continue;
+      float u = out_ / reach;
+      float rise = from + out_ * (.35 + r * .5) + out_ * u * .55 + (texture(noise, vec2(x * .12, fb * .21 + r)).g - .5) * 1.0 * u;
+      float thick = wide * .34 * pow(1. - u, .75) * (1. + exp(-out_ / wide) * .9);
+      float e = (y - rise) / max(thick, .004), se = px * 1.6 / max(thick, .004);
+      float m = smoothstep(1. + se, 1. - se, abs(e));
+      if (m > t) { t = m; tilt = -e * .8; }
     }
-    if (t > cover) { cover = t; lit = d; grain = r; }
+    if (t > cover) { cover = t; ang = clamp(tilt, -1., 1.); grain = r; high = wide; }
   }
-  float toSun = sign(sunAt().x - p.x);
-  float n = texture(noise, vec2(x * .55 / (girth * 3.), p.y * .07) + seed).r;
-  vec3 bark = mix(vec3(.060, .040, .030), vec3(.125, .080, .050), n) * mix(1., .55, dusk);
-  // Light wraps round the edge that faces the sun.
-  bark += mix(vec3(1.05, .46, .13), vec3(.10, .17, .19), dusk) * smoothstep(.45, 1., lit * toSun) * .55 * exp(-abs(p.x - sunAt().x) * .16);
-  bark += vec3(.05, .085, .02) * smoothstep(.45, .7, texture(noise, p * .21 + seed).g) * smoothstep(2.2, 0., y);
+  vec3 bark = vec3(0);
+  if (cover > 0.) {
+    // Bark wraps round, so it bunches up towards the edges.
+    float turn_ = asin(ang) * high;
+    vec2 bq = vec2(turn_ * .62 / (girth * 2.2) + grain * 3., p.y * .085 / (girth * 2.2));
+    float rib = texture(noise, bq).r, fine = texture(noise, bq * vec2(2.6, 2.1) + .4).g;
+    float furrow = smoothstep(.0, .11, abs(rib - .5) + (fine - .5) * .10);
+    bark = mix(vec3(.022, .015, .012), vec3(.145, .098, .066), furrow) * (.45 + fine * 1.1);
+    float side = ang * sign(to.x), face = sqrt(1. - ang * ang);
+    bark *= (.35 + .75 * face + .55 * max(side, 0.)) * mix(1., .55, dusk);
+    // The sun is behind, so it catches the rim that faces it.
+    bark += mix(vec3(1.05, .50, .16), vec3(.10, .17, .19), dusk) * smoothstep(.45, 1., side) * (.25 + furrow * .5) * exp(-abs(to.x) * .16);
+    float mossy = smoothstep(.42, .62, texture(noise, p * vec2(.21, .13) + seed).g + (fine - .5) * .3) * smoothstep(2.6, 0., y);
+    bark = mix(bark, vec3(.085, .125, .028) * (.4 + fine) * mix(1., .35, dusk), mossy * .75);
+  }
 
-  // Bushes along the ground.
-  float bush = .30 + texture(noise, vec2(p.x * .10 + seed, .3)).r * 1.15 + fine * .30 - y * 1.05;
-  bush = smoothstep(.62, .68, bush) * step(y, 2.);
-  vec3 shrub = mix(vec3(.075, .105, .030), vec3(.23, .13, .035), tone) * (.5 + fine) * mix(1.1, .35, dusk);
-
-  vec3 c = mix(bark, shrub, bush);
-  cover = max(cover, bush);
-  c = mix(c, fol, leaf);
-  cover = max(cover, leaf);
+  // Undergrowth along the ground.
+  float bush = .22 + texture(noise, vec2(p.x * .10 + seed, .3)).r * 1.25 - y * .95;
+  if (bush > .3 && y < 2.) {
+    vec4 b = spray(p * 1.25 + seed * 3.1, tile, (bush - .42) * 1.5, tone * .5);
+    vec3 shrub = mix(b.rgb, b.rgb * vec3(.55, 1.05, .45), .6) * mix(.75, .18, dusk) * clamp(.35 + y * .8, .3, 1.1);
+    bark = mix(bark, shrub, b.a);
+    cover = max(cover, b.a);
+  }
+  vec3 c = mix(bark, fol, leaf / max(leaf + cover * (1. - leaf), .001));
+  cover = leaf + cover * (1. - leaf);
   return vec4(mix(c, air, far), cover);
 }
 
@@ -99,7 +136,7 @@ vec3 above(vec2 raw) {
   // Keep the front row to the sides, so the word has room.
   float side = smoothstep(.26, .40, abs(raw.x / view.x - .5) + smoothstep(3.6, 6., up) * .3);
   if (side > 0.) {
-    vec4 t = trees(raw - offset * .70 + vec2(2.1, 0), 6.3, 41., .40, .04);
+    vec4 t = trees(raw - offset * .70 + vec2(2.1, 0), 6.3, 41., .40, .04, 3.4);
     c = t.rgb * t.a * side;
     left = 1. - t.a * side;
   }
@@ -110,7 +147,7 @@ vec3 above(vec2 raw) {
     mist = smoothstep(.34, .74, mist) * exp(-max(up, 0.) * .9) * (.34 + dusk * .22);
     c += air * .9 * mist * left;
     left *= 1. - mist;
-    vec4 t = trees(raw - offset * .42 + vec2(.8, 0), 2.7, 17., .19, .34);
+    vec4 t = trees(raw - offset * .42 + vec2(.8, 0), 2.7, 17., .19, .34, 2.1);
     c += t.rgb * t.a * left;
     left *= 1. - t.a;
   }
@@ -119,7 +156,7 @@ vec3 above(vec2 raw) {
     mist = smoothstep(.28, .72, mist) * exp(-max(up, 0.) * .55) * (.42 + dusk * .20);
     c += air * mist * left;
     left *= 1. - mist;
-    vec4 t = trees(raw - offset * .22, 1.55, 3., .10, .66);
+    vec4 t = trees(raw - offset * .22, 1.55, 3., .10, .66, 1.25);
     c += mix(sky(raw - offset * .12), t.rgb, t.a) * left;
   }
   return c;
@@ -127,25 +164,30 @@ vec3 above(vec2 raw) {
 
 void main() {
   vec2 raw = uv * view;
+  px = fwidth(raw.y);
   // Nothing below the lowest point of the ground will ever show.
-  o = raw.y < rest - 2.5 ? vec4(0, 0, 0, 1) : vec4(above(raw), 1);
+  o = raw.y < low ? vec4(0, 0, 0, 1) : vec4(above(raw), 1);
 }`;
 
 /** The ground, cut away to show what's in it. */
 export const SCENE_FS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
-uniform sampler2D wood;
+uniform sampler2D wood, leaves;
 ${HEADER}
 void main() {
   vec2 raw = uv * view, p = raw - offset;
   float tx = 1. / float(textureSize(surf, 0).x);
   vec4 s = surfaceAt(p.x / view.x);
+  float px = fwidth(p.y);
+  if (p.y > rest + s.r + .1) {
+    o = vec4(texture(wood, uv).rgb, 1);
+    return;
+  }
   float l = surfaceAt(p.x / view.x - tx).r;
   float r = surfaceAt(p.x / view.x + tx).r;
   float slope = (r - l) / (2. * tx * view.x);
   float dd = (rest + s.r - p.y) / sqrt(1. + slope * slope);
-  float px = fwidth(p.y);
   float inside = smoothstep(-px, px, dd);
   vec3 c = vec3(0);
   if (inside < 1.) c = texture(wood, uv).rgb;
@@ -158,7 +200,10 @@ void main() {
     // Leaf mould, then dark humus, then clay.
     vec3 c2 = mix(vec3(.060, .034, .022), vec3(.150, .072, .036), smoothstep(.5, 1.9, deep));
     c2 = mix(c2, vec3(.215, .105, .050), smoothstep(1.7, 3.6, deep + (n.g - .5)));
-    c2 *= .55 + fine * .75 + (grit - .5) * .55;
+    // Crumbs of earth, lit from above.
+    vec2 cq = q * vec2(1.05, 1.25) + n * .4;
+    float crumb = texture(noise, cq).r - texture(noise, cq + vec2(-.006, .016)).r;
+    c2 *= clamp(.50 + fine * .85 + crumb * 2.1 + (grit - .5) * .35, .12, 2.2);
 
     // Stones, each squashed and turned its own way.
     vec2 pc = q * vec2(.72, .95), pi = floor(pc);
@@ -175,9 +220,11 @@ void main() {
     }
     // Roots thread down from the trees, thinner the deeper they go.
     vec2 rq = vec2(q.x * .085 + (n.g - .5) * .06, q.y * .034 + n.r * .05);
-    float run = abs(texture(noise, rq + .2).r - .5);
-    float thick = max(.0004, .020 * exp(-dd * .42) * smoothstep(.12, .5, dd));
-    float root = smoothstep(thick, thick * .55, run) * step(.13, dd);
+    float rn = texture(noise, rq + .2).r - .5;
+    // Divided by how fast it changes, so a root keeps its width where the noise is flat.
+    float run = abs(rn) * px / max(length(vec2(dFdx(rn), dFdy(rn))), 1e-5);
+    float thick = .058 * exp(-dd * .40) * smoothstep(.05, .4, dd) + .004;
+    float root = smoothstep(thick, thick * .6, run) * smoothstep(.10, .3, dd);
     c2 = mix(c2, vec3(.27, .155, .082) * (.55 + fine * .8) * (1.25 - min(run / thick, 1.) * .8), root * .92);
     // Fungus threads the soil, and glows a little once the light has gone.
     if (dd < 5.) {
@@ -188,16 +235,18 @@ void main() {
     c2 += (vec3(.10, .075, .055) * (1. - dusk) + vec3(.05, .80, .62) * dusk * dusk * pulse * .75) * hypha;
     }
 
-    // Fallen leaves on top: overlapping plates, curling at the rims.
-    float pile = max(.05, .10 + s.a * .30 + (fine - .5) * .10);
-    float top = smoothstep(pile, pile - .06, dd);
-    if (top > 0.) {
-    vec4 v = texture(noise, vec2(q.x * .21, q.y * .30) + (n - .5) * .03);
-    vec4 v2 = texture(noise, vec2(q.x * .30 + .37, q.y * .41));
-    vec3 lit = autumn(.18 + fract(v.a * 7.3) * .62) * (.30 + smoothstep(.0, .16, v.b) * .55);
-    lit = mix(lit, autumn(.25 + fract(v2.a * 5.1) * .6) * .5, step(.5, fract(v.a * 3.7)) * smoothstep(.02, .10, v2.b));
-    lit *= (.65 + fine * .6) * (1. - min(dd / pile, 1.) * .55);
-    c2 = mix(c2, lit * .85, top);
+    // Fallen leaves on top, thinning into the mould below.
+    float pile = max(.07, .13 + s.a * .32 + (fine - .5) * .12);
+    if (dd < pile * 1.6) {
+      vec2 lq = vec2(q.x, q.y * 1.7);
+      float lod = log2(max(1024. * px / 1.7, 1.));
+      vec4 f = textureLod(leaves, lq / 1.7, lod), g = textureLod(leaves, lq / 1.45 + .43, lod);
+      f.rgb /= max(f.a, .01); g.rgb /= max(g.a, .01);
+      float full = (1. - dd / (pile * 1.25)) * .75;
+      float on = f.a * smoothstep(-.02, .03, full - f.b), on2 = g.a * smoothstep(-.02, .03, full + .10 - g.b);
+      vec3 lay = autumn(.16 + g.g * .72) * g.r * .75;
+      c2 = mix(c2, lay, on2);
+      c2 = mix(c2, autumn(.12 + f.g * .74) * f.r * 1.7 * (1. - .5 * min(dd / pile, 1.)), on);
     }
 
     // Sun from the right, evening from everywhere.
@@ -225,13 +274,15 @@ void main() {
   float wind = sin(time * 1.6 + p.x * 1.1) * .05 + gale * (.55 + .18 * sin(time * 9. + p.x * 2.));
   float patch_ = texture(noise, vec2(p.x * .055, .13)).r;
   float light = mix(1., .30, dusk);
+  // Smaller letters get shorter grass.
+  float small = clamp(view.x / 13., .45, 1.);
   // Blades: two rows of thin, bent triangles.
   for (int k = 0; k < 2; k++) {
     float w = k == 0 ? .070 : .052, z = float(k);
     float bend = wind * max(y, 0.) * (1.6 + max(y, 0.) * 2.);
     float x = p.x - s.g * .9 - bend;
     float id = floor(x / w), r = h1(id + z * 57.), r2 = h1(id * 2.3 + z * 13.);
-    float tall = (.10 + r * .36) * smoothstep(.40, .62, patch_ + (r2 - .5) * .10) * (1. - s.b * .75);
+    float tall = (.10 + r * .36) * small * smoothstep(.40, .62, patch_ + (r2 - .5) * .10) * (1. - s.b * .75);
     float lean = (r2 - .5) * .22 * max(y, 0.);
     float f = abs((x / w - id - .5) * w + lean);
     float half_ = w * .40 * (1. - y / max(tall, .001));
@@ -245,7 +296,7 @@ void main() {
   float mw = .62, mi = floor((p.x - s.g * .9) / mw);
   for (int k = -1; k <= 1; k++) {
     float i = mi + float(k), r = h1(i * 4.7 + 2.), r2 = h1(i * 9.1 + 5.);
-    float size = clamp(grown * 1.5 - r2 * .5, 0., 1.) * (.12 + r * .13) * step(.56, h1(i * 1.3 + 8.));
+    float size = clamp(grown * 1.5 - r2 * .5, 0., 1.) * (.12 + r * .13) * small * step(.56, h1(i * 1.3 + 8.));
     if (size < .02) continue;
     vec2 e = vec2(p.x - s.g * .9 - (i + .25 + r * .5) * mw, y);
     float at = rest + surfaceAt((p.x - e.x) / view.x).r;

@@ -1,7 +1,9 @@
+import { Backdrop } from '../../engine/backdrop';
 import { BODY_VS, Floaters, wordShapes } from '../../engine/floaters';
+import { bakeFoliage } from '../../engine/foliage';
 import {
   type GL, type Program, type Target, FULLSCREEN_VS, QuadBatch, bindTarget, bindTexture, createProgram,
-  createTarget, deleteTarget,
+  deleteTarget,
 } from '../../engine/gl';
 import { L, L_STRIDE, Leaves } from '../../engine/leaves';
 import { Mix } from '../../engine/mix';
@@ -58,8 +60,8 @@ class ForestWorld implements World {
   /** Two whirlwinds that wander about in the gale: x, y, direction. */
   private whirl = [[0, 0, 1], [0, 0, -1]];
 
-  private wood: Program;
-  private backdrop: Target | null = null;
+  private wood: Backdrop;
+  private foliage: WebGLTexture;
   private scene: Program;
   private body: Program;
   private bird: Program;
@@ -78,7 +80,7 @@ class ForestWorld implements World {
     this.surface = { tex: this.ground.tex, rest: REST };
     this.leaves = new Leaves(gl, 760);
     this.floaters = new Floaters(gl, this.ground, atlas, WORD.length, { letters: 0.14, rocks: 0.4, rise: 0.29 });
-    this.wood = createProgram(gl, FULLSCREEN_VS, WOOD_FS);
+    this.wood = new Backdrop(gl, WOOD_FS);
     this.scene = createProgram(gl, FULLSCREEN_VS, SCENE_FS);
     this.body = createProgram(gl, BODY_VS, BODY_FS);
     this.bird = createProgram(gl, BIRD_VS, BIRD_FS);
@@ -88,6 +90,7 @@ class ForestWorld implements World {
     this.birdBatch = new QuadBatch(gl, 16, 2);
     this.flyBatch = new QuadBatch(gl, this.lights.capacity, 2);
     this.noise = bakeNoise(gl);
+    this.foliage = bakeFoliage(gl);
     this.mix = new Mix(gl, {
       surface: this.ground, bodies: this.floaters.bodies, noise: this.noise, type: 'ground',
       light: this.light, wooden: true, fuel: () => this.ground.b, wind: () => this.gust,
@@ -118,7 +121,7 @@ class ForestWorld implements World {
       this.drop(x, ground.heightAt(x));
       this.leaves.data[(this.leaves.count - 1) * L_STRIDE + L.rest] = rand(0.1, 20);
     }
-    for (let i = 0; i < width * 0.7; i++) this.drop(rand(0, width), rand(REST + 1, 10));
+    for (let i = 0; i < width * 0.7; i++) this.drop(rand(0, width), rand(REST + 1, VIEW_HEIGHT));
     for (let i = 0; i < 30; i++) this.mote();
   }
 
@@ -298,23 +301,24 @@ class ForestWorld implements World {
   render(f: Frame): void {
     const { gl, wood, scene, body, bird, fly, fringe } = this;
     this.ground.upload();
-    const w = Math.round(f.target.w / 2);
-    const h = Math.round(f.target.h / 2);
-    if (this.backdrop?.w !== w || this.backdrop.h !== h) {
-      deleteTarget(gl, this.backdrop);
-      this.backdrop = createTarget(gl, w, h);
+    let low = Infinity;
+    let high = 0;
+    for (const h of this.ground.h) {
+      if (h < low) low = h;
+      if (h > high) high = h;
     }
-    gl.disable(gl.BLEND);
+    const back = wood.render(f, (p) => {
+      gl.uniform1f(p.u.low, low + f.offsetY - 0.2);
+      this.view(p, f);
+      bindTexture(gl, 3, this.foliage, p.u.leaves);
+    });
     gl.bindVertexArray(this.vao);
-    bindTarget(gl, this.backdrop);
-    gl.useProgram(wood.handle);
-    this.view(wood, f);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     bindTarget(gl, f.target);
     gl.useProgram(scene.handle);
     this.view(scene, f);
-    bindTexture(gl, 2, this.backdrop.tex, scene.u.wood);
+    bindTexture(gl, 2, back, scene.u.wood);
+    bindTexture(gl, 3, this.foliage, scene.u.leaves);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     gl.enable(gl.BLEND);
@@ -329,12 +333,6 @@ class ForestWorld implements World {
     gl.useProgram(fringe.handle);
     this.view(fringe, f);
     gl.uniform1f(fringe.u.grown, this.grown);
-    let low = Infinity;
-    let high = 0;
-    for (const h of this.ground.h) {
-      if (h < low) low = h;
-      if (h > high) high = h;
-    }
     const px = f.target.h / f.height;
     gl.enable(gl.SCISSOR_TEST);
     gl.scissor(0, Math.max(0, Math.floor((low + f.offsetY - 0.2) * px)), f.target.w, Math.ceil((high - low + 1.2) * px));
@@ -465,10 +463,11 @@ class ForestWorld implements World {
     this.mix.dispose();
     [this.leaves, this.birdBatch, this.flyBatch].forEach((b) => b.dispose());
     deleteTarget(gl, this.noise);
-    deleteTarget(gl, this.backdrop);
+    this.wood.dispose();
+    gl.deleteTexture(this.foliage);
     gl.deleteTexture(this.atlas.tex);
     gl.deleteVertexArray(this.vao);
-    [this.wood, this.scene, this.body, this.bird, this.fly, this.fringe].forEach((p) => gl.deleteProgram(p.handle));
+    [this.scene, this.body, this.bird, this.fly, this.fringe].forEach((p) => gl.deleteProgram(p.handle));
   }
 }
 
