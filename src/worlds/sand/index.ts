@@ -1,3 +1,4 @@
+import { Backdrop } from '../../engine/backdrop';
 import { BODY_VS, Floaters, wordShapes } from '../../engine/floaters';
 import {
   type GL, type Program, type Target, FULLSCREEN_VS, QuadBatch, bindTarget, bindTexture, createProgram,
@@ -11,7 +12,7 @@ import { LiquidSurface } from '../../engine/surface';
 import {
   type Frame, type Matter, type Motion, type Status, type World, type WorldDef, VIEW_HEIGHT,
 } from '../../engine/world';
-import { BIT, BIT_FS, BIT_VS, BODY_FS, SCENE_FS, VEIL_FS } from './shaders';
+import { BACK_FS, BIT, BIT_FS, BIT_VS, BODY_FS, SCENE_FS, VEIL_FS } from './shaders';
 
 const FONT = '"Dela Gothic One"';
 const WORD = 'SAND';
@@ -49,6 +50,7 @@ class SandWorld implements World {
   private dunes = 0;
   private drift = 0;
 
+  private back: Backdrop;
   private scene: Program;
   private body: Program;
   private bit: Program;
@@ -64,6 +66,7 @@ class SandWorld implements World {
     this.bed.layer = 1.5;
     this.surface = { tex: this.bed.tex, rest: REST };
     this.floaters = new Floaters(gl, this.bed, atlas, WORD.length, { letters: 0.4, rocks: 0.55 });
+    this.back = new Backdrop(gl, BACK_FS);
     this.scene = createProgram(gl, FULLSCREEN_VS, SCENE_FS);
     this.body = createProgram(gl, BODY_VS, BODY_FS);
     this.bit = createProgram(gl, BIT_VS, BIT_FS);
@@ -305,11 +308,13 @@ class SandWorld implements World {
   render(f: Frame): void {
     const { gl, scene, body, bit, veil } = this;
     this.bed.upload();
+    const back = this.back.render(f, (p) => this.view(p, f));
 
     bindTarget(gl, f.target);
     gl.disable(gl.BLEND);
     gl.useProgram(scene.handle);
     this.view(scene, f);
+    bindTexture(gl, 2, back, scene.u.back);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -413,6 +418,7 @@ class SandWorld implements World {
     this.bed.dispose();
     this.floaters.dispose();
     this.mix.dispose();
+    this.back.dispose();
     this.bits.dispose();
     deleteTarget(gl, this.noise);
     gl.deleteTexture(this.atlas.tex);

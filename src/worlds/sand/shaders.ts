@@ -11,16 +11,17 @@ vec3 sky(vec2 p, vec2 view, float rest, float storm) {
   vec3 c = mix(vec3(.92, .60, .33), vec3(.36, .47, .45), smoothstep(.2, 2.9, up));
   c = mix(c, vec3(.045, .185, .27), smoothstep(1.8, 6.2, up));
   c += vec3(1., .62, .30) * exp(-d * .85) * .50 + vec3(1.3, .85, .45) * exp(-d * 2.6) * .55;
-  c += vec3(4., 3., 1.9) * smoothstep(.50, .46, d) * (1. - storm * .75);
+  c += vec3(4., 3., 1.9) * smoothstep(.52, .40, d) * (1. - storm * .75);
   return mix(c, vec3(.52, .27, .115) * (1.05 - up * .055), storm * .86);
 }`;
 
-export const SCENE_FS = `#version 300 es
+/** Sky, rock towers and far dunes. */
+export const BACK_FS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
-uniform sampler2D surf, noise;${SURFACE_AT}
+uniform sampler2D noise;
 uniform vec2 view, offset;
-uniform float rest, time, storm, drift;
+uniform float rest, time, storm;
 ${COMMON}
 
 /** Sharp-crested dunes: a long windward rise, then a short lee slope.
@@ -42,13 +43,16 @@ vec4 dunes(vec2 p, float w, float seed, float tall, float far) {
   float cover = smoothstep(-.010, .010, below);
   // The crest wanders down the face, splitting sun from shade.
   float split = .64 + below * .16 / tall + sin(below * 2.6 / tall + seed) * .05;
-  float shade = smoothstep(-.008, .012, d.y - split) * smoothstep(1.02, .86, d.y);
-  float n = texture(noise, vec2(p.x * .10, p.y * .24) + seed).r;
-  float ripple = texture(noise, vec2(p.x * .05 + p.y * .03, p.y * .95 + p.x * .06) + seed).g;
-  vec3 lit = vec3(.88, .425, .165) * (.76 + n * .30 + (ripple - .5) * .30);
-  vec3 dark = vec3(.27, .125, .085) * (.75 + n * .45);
+  float shade = smoothstep(-.012, .030, d.y - split) * smoothstep(1.04, .80, d.y);
+  float n = texture(noise, vec2(p.x * .06, p.y * .16) + seed).r;
+  // Wind ripples: close-set lines that bend with the face and fade in and out.
+  vec2 rq = vec2(p.x * .55 + below * 1.1, below * 5.2 + p.x * .7) + n * 2.4;
+  float ripple = sin(rq.y * 3.1 + sin(rq.x * 1.7) * .9) * smoothstep(.35, .65, texture(noise, p * vec2(.07, .19) + seed).g);
+  float lee = smoothstep(.0, .6, d.y / .64);
+  vec3 lit = mix(vec3(.70, .335, .135), vec3(.98, .51, .215), lee) * (.86 + n * .28 + ripple * .045 * (1. - far));
+  vec3 dark = mix(vec3(.25, .115, .085), vec3(.40, .20, .13), smoothstep(.0, 1.2, below / tall)) * (.85 + n * .3);
   vec3 c = mix(lit, dark, shade * .92);
-  c += vec3(.30, .16, .06) * exp(-max(below, 0.) * 9.) * (1. - shade);
+  c += vec3(.34, .19, .08) * exp(-max(below, 0.) * 8.) * (1. - shade);
   vec3 air = sky(vec2(p.x, rest + .5), view, rest, storm);
   return vec4(mix(c, air, far), cover);
 }
@@ -60,14 +64,21 @@ vec4 mesas(vec2 p) {
   float r = h1(id + 71.), r2 = h1(id * 3.7 + 5.);
   float rough = (texture(noise, vec2(p.x * .12, p.y * .05)).r - .5) * .10;
   float side = (.18 + r2 * .20) - abs(f - .5) + rough;
-  float cliff = clamp(side * 26., 0., 1.), skirt = clamp(side * 3.2 + .55, 0., 1.);
-  float top = step(.34, r) * max(cliff * (1.5 + r * 1.9), skirt * .85);
-  top *= 1. - .10 * smoothstep(.42, .62, texture(noise, vec2(p.x * .16, .6)).r) - .05 * texture(noise, vec2(p.x * .7, .1)).g;
+  // A sheer cliff standing on a long slope of fallen rock.
+  float cliff = smoothstep(.0, .055, side), skirt = smoothstep(-.02, 1., side * 2.4 + .55);
+  float top = smoothstep(.30, .34, r) * mix(skirt * .95, 1.35 + r * 1.9, cliff);
+  top -= cliff * (.55 * smoothstep(.45, .60, texture(noise, vec2(p.x * .085, .6)).r) + .12 * texture(noise, vec2(p.x * .28, .1)).g);
   float below = top - (p.y - rest);
-  float n = texture(noise, vec2(p.x * .20, p.y * .03)).g;
-  float band = texture(noise, vec2(.4, p.y * .16)).r;
-  vec3 c = mix(vec3(.50, .215, .12), vec3(.23, .10, .085), smoothstep(-.10, .12, f - .5 + (n - .5) * .5));
-  c *= .45 + smoothstep(.3, .7, band) * .5 + n * .35;
+  if (below < -.02 || top <= .02) return vec4(0);
+  // Gullies worn down the cliffs, lit from the left, across level beds of harder and softer rock.
+  vec2 gq = vec2(p.x * .23, p.y * .035);
+  float gully = texture(noise, gq).r;
+  float relief = (gully - texture(noise, gq - vec2(.012, 0.)).r) * 3.2 + (texture(noise, gq * 2.9).g - texture(noise, gq * 2.9 - vec2(.014, 0.)).g) * 1.5;
+  float band = texture(noise, vec2(.4 + p.x * .004, p.y * .16)).r, thin = texture(noise, vec2(.7 + p.x * .006, p.y * .52)).g;
+  float faceL = smoothstep(.30, -.28, f - .5);
+  vec3 c = mix(vec3(.21, .095, .085), vec3(.66, .30, .155), clamp(faceL * .75 + relief * .8, 0., 1.));
+  c *= .62 + smoothstep(.40, .56, band) * .42 + (thin - .3) * .75;
+  c = mix(c, vec3(.60, .31, .17), smoothstep(.9, .1, p.y - rest) * .45);
   return vec4(mix(c, sky(vec2(p.x, rest + .9), view, rest, storm), .36), smoothstep(-.01, .01, below) * step(.02, top));
 }
 
@@ -95,6 +106,17 @@ vec3 above(vec2 raw) {
   return c;
 }
 
+void main() { o = vec4(above(uv * view), 1); }`;
+
+/** The dune in front, cut away to show the beds under it. */
+export const SCENE_FS = `#version 300 es
+precision highp float;
+in vec2 uv; out vec4 o;
+uniform sampler2D surf, noise, back;${SURFACE_AT}
+uniform vec2 view, offset;
+uniform float rest, time, storm, drift;
+${COMMON}
+
 /** A coiled shell, long since turned to stone. */
 vec2 shell(vec2 p, float r, float spin) {
   float d = length(p);
@@ -117,11 +139,12 @@ void main() {
   float dd = (rest + s.r - p.y) / sqrt(1. + slope * slope);
   float px = fwidth(p.y);
   // Loose grains blur the line while the surface is moving.
-  float fuzz = (h2(floor(p * 58.)) - .5) * (.012 + s.b * .10);
+  float fuzz = (h2(floor(p * 58.)) - .5) * (.006 + s.b * .07);
   float inside = smoothstep(-px, px, dd + fuzz);
 
   vec3 c = vec3(0);
-  if (inside < 1.) c = above(raw);
+  if (inside < 1.) c = texture(back, uv).rgb;
+  vec3 behind = c;
   if (inside > 0.) {
     dd = max(dd, 0.);
     float carry = exp(-dd * .9);
@@ -168,7 +191,9 @@ void main() {
     float cover = .34 + smoothstep(0., 1., s.a) * .32 + (n.g - .5) * .45;
     float top = smoothstep(cover, cover - .30, dd);
     float comb = texture(noise, vec2(q.x * .010, (p.y - s.r) * 1.25 + q.x * .05)).g;
-    vec3 loose = vec3(.86, .405, .145) * (.80 + (comb - .5) * .55 * (1. - s.b) + (fine - .5) * .35);
+    // Fine laminae laid down by the wind, soft where the sand is on the move.
+    float lam = texture(noise, vec2(q.x * .020, (p.y - s.r) * 3.1 + q.x * .11 + fine * .10)).r;
+    vec3 loose = vec3(.88, .430, .165) * (.86 + ((comb - .5) * .50 + (lam - .5) * .34) * (1. - s.b) + (fine - .5) * .20);
     loose = mix(loose, vec3(.94, .50, .21), s.b * .5);
     c = mix(rock, loose, top);
 
@@ -177,7 +202,7 @@ void main() {
     vec2 gq = mat2(.788, -.616, .616, .788) * q * min(52., .42 / px);
     gq += (texture(noise, q * .9).rg - .5) * 5.;
     float g = h2(floor(gq)), g2 = h2(floor(gq * .5) + 9.);
-    c *= .86 + g * .22 + (g2 - .5) * .12;
+    c *= .93 + g * .12 + (g2 - .5) * .07;
     c += vec3(1., .78, .5) * step(.992, g) * .22 * exp(-dd * .8);
 
     // Sun from the left: slopes facing it glow, lee sides fall into shade.
@@ -185,7 +210,7 @@ void main() {
     c = mix(c, c * sun * 1.18, exp(-dd * 1.6));
     c += vec3(.95, .62, .30) * exp(-dd * 24.) * max(sun - .35, 0.) * .55 * (1. - storm * .6);
     c = mix(c, c * vec3(.80, .66, .55), storm * .5);
-    if (inside < 1.) c = mix(above(raw), c, inside);
+    c = mix(behind, c, inside);
   }
   o = vec4(c, 1);
 }`;
